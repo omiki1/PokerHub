@@ -21,6 +21,7 @@ if _db.exists():
 os.environ["POKERHUB_DB"] = str(_db)
 
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from .engine import OPENING_HAND
 from .main import app
@@ -31,31 +32,58 @@ def expect(condition: bool, text: str) -> None:
         raise SystemExit("失败: " + text)
 
 
-def guest_round(client: TestClient) -> None:
-    """免登录人机接口：不带令牌也能发牌、抓牌、拒绝非法牌、投降。"""
-    opened = client.post("/api/test/solo")
-    expect(opened.status_code == 200, "免登录开局失败: " + opened.text)
-    state = opened.json()
-    play_id = state["play_id"]
-    expect(state["you"]["name"] == "游客", "免登录对局应该是游客")
-    expect(len(state["you"]["hand"]) == OPENING_HAND, "试玩发牌张数不对")
-    expect("hand" not in state["opponent"], "试玩不应泄露对手手牌")
+def check_auth_gate(client: TestClient) -> None:
+    """未登录不能查看规则、战绩，也不能开局或操作 WebSocket。"""
+    protected = [
+        ("GET", "/api/me"),
+        ("PATCH", "/api/me"),
+        ("GET", "/api/me/history"),
+        ("GET", "/api/rules"),
+        ("GET", "/api/rules/ddz"),
+        ("GET", "/api/cards"),
+        ("POST", "/api/logout"),
+    ]
+    for method, path in protected:
+        response = client.request(method, path)
+        expect(response.status_code == 401, f"未登录访问 {path} 应该返回 401")
 
-    refused = client.post(f"/api/test/solo/{play_id}/play", json={"card": "NOPE"})
-    expect(refused.status_code == 400, "试玩非法出牌应该被拒绝")
+    for path in ("/api/test/solo", "/api/test/ddz"):
+        response = client.post(path)
+        expect(response.status_code in (404, 405), f"免登录试玩接口 {path} 应该已经下线")
 
-    drawn = client.post(f"/api/test/solo/{play_id}/draw")
-    expect(drawn.status_code == 200, "试玩抓牌失败: " + drawn.text)
-    expect(len(drawn.json()["you"]["hand"]) == OPENING_HAND + 1, "试玩抓牌后张数不对")
+    for method, path in (("GET", "/api/me/deck"), ("PUT", "/api/me/deck")):
+        response = client.request(method, path)
+        expect(response.status_code in (404, 405), f"牌组管理接口 {path} 应该已经下线")
 
-    card = drawn.json()["you"]["hand"][0]
-    played = client.post(f"/api/test/solo/{play_id}/play", json={"card": card})
-    expect(played.status_code == 200 and played.json()["last_trick"], "试玩电脑没有结算")
+    with client.websocket_connect("/ws") as socket:
+        socket.send_json({"type": "start_solo"})
+        expect(socket.receive_json()["type"] == "error", "未登录 WebSocket 应该被拒绝")
+        socket.send_json({"type": "hello", "token": "not-a-real-token"})
+        refused = socket.receive_json()
+        expect(refused["type"] == "error" and "登录" in refused["message"], "无效令牌应该被拒绝")
+        try:
+            socket.receive_json()
+            expect(False, "无效令牌的 WebSocket 应该被关闭")
+        except WebSocketDisconnect:
+            pass
+    print("登录边界通过：未登录拿不到任何功能数据，免登录试玩接口已经下线。")
 
-    ended = client.post(f"/api/test/solo/{play_id}/surrender")
-    expect(ended.status_code == 200 and ended.json()["winner"] == "opponent", "试玩投降失败")
-    gone = client.get(f"/api/test/solo/{play_id}")
-    expect(gone.status_code == 404, "结束后的试玩局不应再能查询")
+
+def check_logout_revokes_ws(client: TestClient) -> None:
+    """退出后旧令牌和旧 WebSocket 都立刻失效。"""
+    token = register(client, "logout_ws")
+    headers = {"Authorization": "Bearer " + token}
+    with client.websocket_connect("/ws") as socket:
+        socket.send_json({"type": "hello", "token": token})
+        expect(socket.receive_json()["type"] == "ready", "WebSocket 登录失败")
+        expect(client.post("/api/logout", headers=headers).status_code == 200, "退出登录失败")
+        try:
+            socket.receive_json()
+            expect(False, "退出后旧 WebSocket 还能收到消息")
+        except WebSocketDisconnect:
+            pass
+    expect(client.get("/api/me", headers=headers).status_code == 401, "退出后旧令牌还能用")
+    print("退出登录通过：旧令牌和旧 WebSocket 都已失效。")
 
 
 def register(client: TestClient, username: str) -> str:
@@ -123,29 +151,30 @@ def check_rematch(client: TestClient) -> None:
 def main() -> None:
     with TestClient(app) as client:
         expect(client.get("/api/health").json()["ok"] is True, "健康检查失败")
-        guest_round(client)
-        expect("统一发牌" in client.get("/api/rules").text, "规则接口缺少统一发牌")
-        expect(len(client.get("/api/cards").json()) == 52, "应该有 52 张牌")
+        check_auth_gate(client)
         page = client.get("/")
-        expect(page.status_code == 200 and "开始游戏" in page.text, "首页没有加载出来")
+        expect(
+            page.status_code == 200
+            and 'class="auth-page"' in page.text
+            and "欢迎回来" in page.text
+            and "注册" in page.text,
+            "登录/注册首页没有加载出来",
+        )
 
         bad = client.post("/api/register", json={"username": "ab", "password": "123"})
         expect(bad.status_code == 400, "过短的用户名应该被拒绝")
 
         token = register(client, "alice")
         headers = {"Authorization": "Bearer " + token}
+        rules_text = client.get("/api/rules", headers=headers).text
+        expect("统一发牌" in rules_text, "规则接口缺少统一发牌")
+        expect("牌组管理" not in rules_text, "规则里不该再出现牌组管理")
+        expect(len(client.get("/api/cards", headers=headers).json()) == 52, "应该有 52 张牌")
         me = client.get("/api/me", headers=headers).json()
         expect(me["username"] == "alice", "个人信息不是刚注册的用户")
 
         renamed = client.patch("/api/me", headers=headers, json={"nickname": "爱丽丝"})
         expect(renamed.json()["nickname"] == "爱丽丝", "昵称没有保存")
-
-        short_deck = client.put(
-            "/api/me/deck",
-            headers=headers,
-            json={"cards": ["SA", "SK"]},
-        )
-        expect(short_deck.status_code == 400, "不完整的牌组应该被拒绝")
 
         with client.websocket_connect("/ws") as socket:
             socket.send_json({"type": "hello", "token": token})
@@ -156,7 +185,7 @@ def main() -> None:
             state = socket.receive_json()
             expect(state["type"] == "state", "开始游戏没有返回局面")
             expect(len(state["you"]["hand"]) == OPENING_HAND, "开局手牌张数不对")
-            expect(state["you"]["deck_left"] == 7, "开局牌组剩余不对")
+            expect(state["you"]["deck_left"] == 7, "开局牌库剩余不对")
             expect("hand" not in state["opponent"], "不应该把对手的手牌发下来")
 
             socket.send_json({"type": "play", "card": "NOPE"})
@@ -216,6 +245,16 @@ def main() -> None:
         expect(hidden.status_code == 401, "退出后旧令牌还能用")
 
         check_rematch(client)
+        check_logout_revokes_ws(client)
+
+        wrong = client.post("/api/login", json={"username": "alice", "password": "wrong-password"})
+        expect(wrong.status_code == 400, "错误密码应该被拒绝")
+        logged_in = client.post("/api/login", json={"username": "alice", "password": "pass1234"})
+        expect(logged_in.status_code == 200 and logged_in.json()["token"], "已有账号应该能重新登录")
+        expect(
+            client.get("/api/me", headers={"Authorization": "Bearer " + logged_in.json()["token"]}).status_code == 200,
+            "重新登录后的令牌应该有效",
+        )
 
     print("接口自检通过。")
 

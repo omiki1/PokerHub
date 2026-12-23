@@ -47,7 +47,7 @@ def scripted_round() -> None:
     me = game.players["1"]
     # 牌顶在列表末尾，所以先发出 S5、S6、S7。
     expect(me.hand == ["S5", "S6", "S7"], "统一发牌张数或顺序不对")
-    expect(len(me.deck) == DECK_SIZE - OPENING_HAND, "发牌后牌组剩余不对")
+    expect(len(me.deck) == DECK_SIZE - OPENING_HAND, "发牌后牌库剩余不对")
     expect(play(game, "1", "SA") == "这张牌不在你的手牌里", "不在手里的牌应该被拒绝")
     expect(me.hand == ["S5", "S6", "S7"], "非法出牌不应改手牌")
     expect(draw(game, "bot") == "还没轮到你", "没轮到的人不能抓牌")
@@ -56,7 +56,7 @@ def scripted_round() -> None:
     expect(draw(game, "1") == "本回合已经抓过牌了", "一回合只能抓一次")
     expect(play(game, "1", "S8") is None, "手里的牌应该能打出")
     expect(game.current == "bot", "出牌后应该轮到对手")
-    print("脚本对局通过：非法出牌被拒绝，抓牌只来自自己的牌组。")
+    print("脚本对局通过：非法出牌被拒绝，抓牌只来自自己的牌库。")
     for line in game.log:
         print("  " + line)
 
@@ -102,7 +102,7 @@ def random_games() -> None:
 
 
 def main() -> None:
-    expect(check_deck(default_deck()) is None, "默认牌组应该合法")
+    expect(check_deck(default_deck()) is None, "默认牌库应该合法")
     expect(compare("SA", "HA") == "draw", "同点应该平局")
     expect(compare("SA", "SK") == "a", "A 应该大于 K")
     expect(compare("H2", "DA") == "b", "2 应该小于 A")

@@ -1,20 +1,24 @@
 """网络层。
 
-HTTP 负责注册、资料、牌组和历史。
+HTTP 负责注册、资料和历史。
 WebSocket 负责对局动作。动作会交给引擎，引擎说不合法就不执行。
 进行中的牌局放在内存里；打完才写入 SQLite。
 
 两套玩法各有一个引擎：engine.py 管抽牌比点，doudizhu.py 管斗地主。
 两边各用各的房间和座位，互不影响。
 
-斗地主的机器人不是一口气走完的：每走一步要停一下，网页上才看得清谁出了什么牌。
-联网的时候由服务器自己按节拍推消息，免登录的时候由网页一步一步催 /advance。
+除了健康检查、注册和登录，所有接口都需要登录；对局消息同样要先在
+WebSocket 里用登录令牌完成 `hello`，否则拿不到任何牌局信息。
+
+斗地主的机器人不是一口气走完的：每走一步要停一下，网页上才看得清谁出了什么牌，
+所以服务器自己按节拍推消息。
 """
 
 import asyncio
-import json
 import os
 import random
+import secrets
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -45,8 +49,8 @@ from .engine import (
     surrender,
     view_for,
 )
-from .models import Deck, MatchRecord, User
-from .schemas import AuthIn, DdzBidIn, DdzPlayIn, DeckIn, LoginOut, PlayIn, ProfileIn, UserOut
+from .models import MatchRecord, User
+from .schemas import AuthIn, LoginOut, ProfileIn, UserOut
 
 FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
 
@@ -59,9 +63,6 @@ BOT_SPEED = float(os.environ.get("POKERHUB_BOT_SPEED", "1"))
 DDZ_BID_PAUSE = 0.7 * BOT_SPEED
 DDZ_PLAY_PAUSE = 1.1 * BOT_SPEED
 
-# 免登录的试玩局堆在内存里。给个上限，免得一直开新局把内存吃满。
-MAX_GUEST_GAMES = 200
-
 # 历史记录里 mode 字段显示成什么。
 MODE_LABELS = {
     "solo": "单机",
@@ -69,6 +70,30 @@ MODE_LABELS = {
     "ddz_solo": "斗地主 · 单机",
     "ddz_match": "斗地主 · 匹配",
 }
+
+# 好友房：六位房间号，避开容易看混的 0 / O / 1 / I。
+ROOM_CAPACITY = {"poker": 2, "ddz": 3}
+ROOM_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+ROOM_CODE_LENGTH = 6
+
+# 快捷互动只允许预设内容，服务端是最终白名单；前端只发送编号。
+QUICK_MESSAGES = {
+    "well_played": {"kind": "phrase", "text": "打得好"},
+    "your_turn": {"kind": "phrase", "text": "等你出牌"},
+    "again": {"kind": "phrase", "text": "再来一局"},
+    "beautiful": {"kind": "phrase", "text": "漂亮"},
+    "take_your_time": {"kind": "phrase", "text": "慢慢想"},
+    "good_luck": {"kind": "phrase", "text": "祝你好运"},
+    "thumbs_up": {"kind": "emoji", "text": "👍"},
+    "clap": {"kind": "emoji", "text": "👏"},
+    "laugh": {"kind": "emoji", "text": "😄"},
+    "think": {"kind": "emoji", "text": "🤔"},
+    "fire": {"kind": "emoji", "text": "🔥"},
+    "cheer": {"kind": "emoji", "text": "💪"},
+    "party": {"kind": "emoji", "text": "🎉"},
+    "sweat": {"kind": "emoji", "text": "😅"},
+}
+QUICK_COOLDOWN = 0.5
 
 
 @asynccontextmanager
@@ -144,16 +169,6 @@ def to_user_out(db: Session, user: User) -> UserOut:
     )
 
 
-def load_deck(db: Session, user_id: int) -> list[str]:
-    row = db.get(Deck, user_id)
-    if row is None:
-        cards = default_deck()
-        db.add(Deck(user_id=user_id, cards_json=json.dumps(cards)))
-        db.commit()
-        return cards
-    return json.loads(row.cards_json)
-
-
 def save_match(db: Session, game: Game) -> None:
     """对局结束时给每位人类玩家写一条历史。电脑没有用户 id。"""
     if game.saved or game.status != "finished":
@@ -220,18 +235,18 @@ def health():
 
 
 @app.get("/api/rules")
-def rules():
+def rules(_user: User = Depends(current_user)):
     return rules_text()
 
 
 @app.get("/api/rules/ddz")
-def ddz_rules():
+def ddz_rules(_user: User = Depends(current_user)):
     """斗地主的规则说明。和抽牌比点分开，网页按玩法切换。"""
     return ddz.rules_text()
 
 
 @app.get("/api/cards")
-def cards():
+def cards(_user: User = Depends(current_user)):
     return [card_info(card) for card in all_cards()]
 
 
@@ -248,7 +263,6 @@ def register(body: AuthIn, db: Session = Depends(get_db)):
     db.add(user)
     try:
         db.flush()
-        db.add(Deck(user_id=user.id, cards_json=json.dumps(default_deck())))
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -268,9 +282,23 @@ def login(body: AuthIn, db: Session = Depends(get_db)):
 
 
 @app.post("/api/logout")
-def logout(user: User = Depends(current_user), db: Session = Depends(get_db)):
+async def logout(user: User = Depends(current_user), db: Session = Depends(get_db)):
     user.token = new_token()
     db.commit()
+    # 令牌轮换后，旧 WebSocket 也不能继续用。
+    socket = hub.sockets.pop(user.id, None)
+    if socket is not None:
+        try:
+            await socket.close(code=4401, reason="Logged out")
+        except Exception:
+            pass
+    if hub.waiting_user == user.id:
+        hub.waiting_user = None
+    if user.id in hub.ddz_waiting:
+        hub.ddz_waiting.remove(user.id)
+    abandon_solo_games(user.id)
+    await leave_friend_room(user.id)
+    hub.quick_at.pop(user.id, None)
     return {"ok": True}
 
 
@@ -297,27 +325,6 @@ def update_me(
     if ddz_seat and ddz_seat in hub.ddz_games:
         hub.ddz_games[ddz_seat].players[str(user.id)].name = nickname
     return to_user_out(db, user)
-
-
-@app.get("/api/me/deck")
-def my_deck(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return {"cards": load_deck(db, user.id)}
-
-
-@app.put("/api/me/deck")
-def update_deck(
-    body: DeckIn,
-    user: User = Depends(current_user),
-    db: Session = Depends(get_db),
-):
-    row = db.get(Deck, user.id)
-    payload = json.dumps(body.cards)
-    if row is None:
-        db.add(Deck(user_id=user.id, cards_json=payload))
-    else:
-        row.cards_json = payload
-    db.commit()
-    return {"cards": body.cards}
 
 
 @app.get("/api/me/history")
@@ -361,6 +368,11 @@ class Hub:
         self.ddz_waiting: list[int] = []
         # 打完的匹配局先留一口气，等大家点「再来一局」。key 是局号，value 是点头的人。
         self.rematch: dict[str, set[int]] = {}
+        # 好友房只在等待期间存在：code -> {code, game, host_id, members}。
+        self.friend_rooms: dict[str, dict] = {}
+        self.room_member: dict[int, str] = {}
+        # 快捷互动节流：user_id -> 上一次发送的 monotonic 时间。
+        self.quick_at: dict[int, float] = {}
 
 
 hub = Hub()
@@ -377,12 +389,6 @@ def load_user(user_id: int) -> User | None:
         db.close()
 
 
-def trim_games(store: dict) -> None:
-    """免登录的局没人管，超过上限就从最早的那一局开始丢。"""
-    while len(store) > MAX_GUEST_GAMES:
-        store.pop(next(iter(store)))
-
-
 def ddz_pause(game: ddz.Game) -> float:
     """机器人这一步该停多久。叫分快一点，出牌慢一点，牌桌上才有节奏。"""
     return DDZ_BID_PAUSE if game.phase == "bidding" else DDZ_PLAY_PAUSE
@@ -396,198 +402,6 @@ def drop_if_abandoned(store: dict, seats: dict, game) -> None:
         return
     store.pop(game.id, None)
     hub.rematch.pop(game.id, None)
-
-
-def new_guest_game() -> Game:
-    """免登录人机。玩家 id 以 guest- 开头，因此不会写入用户表。"""
-    player_id = "guest-" + new_token()[:8]
-    game = new_game(
-        game_id=new_token()[:8],
-        mode="solo",
-        a_id=player_id,
-        a_name="游客",
-        a_deck=default_deck(),
-        b_id="bot",
-        b_name="电脑",
-        b_deck=bot_deck(),
-        b_is_bot=True,
-    )
-    hub.games[game.id] = game
-    trim_games(hub.games)
-    return game
-
-
-def guest_game(play_id: str) -> Game:
-    game = hub.games.get(play_id)
-    if game is None or game.mode != "solo" or not game.order[0].startswith("guest-"):
-        raise HTTPException(status_code=404, detail="这局不存在或已经结束")
-    return game
-
-
-def guest_view(game: Game) -> dict:
-    return {"play_id": game.id, **view_for(game, game.order[0])}
-
-
-def guest_move(play_id: str, kind: str, card: str | None = None) -> dict:
-    game = guest_game(play_id)
-    pid = game.order[0]
-    if kind == "draw":
-        problem = draw(game, pid)
-    elif kind == "play":
-        problem = play(game, pid, card or "")
-    else:
-        problem = surrender(game, pid)
-    if problem:
-        raise HTTPException(status_code=400, detail=problem)
-    if game.status == "playing":
-        bot_act(game)
-    payload = guest_view(game)
-    if game.status == "finished":
-        hub.games.pop(game.id, None)
-    return payload
-
-
-@app.post("/api/test/solo")
-def test_solo_start():
-    """人机试玩。不需要登录，不写历史。"""
-    return guest_view(new_guest_game())
-
-
-@app.get("/api/test/solo/{play_id}")
-def test_solo_state(play_id: str):
-    return guest_view(guest_game(play_id))
-
-
-@app.post("/api/test/solo/{play_id}/draw")
-def test_solo_draw(play_id: str):
-    return guest_move(play_id, "draw")
-
-
-@app.post("/api/test/solo/{play_id}/play")
-def test_solo_play(play_id: str, body: PlayIn):
-    return guest_move(play_id, "play", body.card)
-
-
-@app.post("/api/test/solo/{play_id}/surrender")
-def test_solo_surrender(play_id: str):
-    return guest_move(play_id, "surrender")
-
-
-# ---------------------------------------------------------------------------
-# 斗地主：免登录人机接口
-# ---------------------------------------------------------------------------
-
-
-def new_guest_ddz_game() -> ddz.Game:
-    """免登录斗地主。玩家 id 同样以 guest- 开头，所以不写用户表。
-
-    座位打乱，免得每次都是玩家先叫分。
-    """
-    player_id = "guest-" + new_token()[:8]
-    seats: list[tuple[str, str, bool]] = [(player_id, "游客", False)]
-    seats += [(f"bot{index}", name, True) for index, name in enumerate(DDZ_BOT_NAMES, start=1)]
-    random.shuffle(seats)
-    game = ddz.new_game(game_id=new_token()[:8], mode="solo", seats=seats)
-    hub.ddz_games[game.id] = game
-    trim_games(hub.ddz_games)
-    return game
-
-
-def guest_ddz_game(play_id: str) -> ddz.Game:
-    game = hub.ddz_games.get(play_id)
-    if game is None or game.mode != "solo" or not any(pid.startswith("guest-") for pid in game.order):
-        raise HTTPException(status_code=404, detail="这局不存在或已经结束")
-    return game
-
-
-def guest_ddz_human(game: ddz.Game) -> str:
-    return next(pid for pid in game.order if pid.startswith("guest-"))
-
-
-def guest_ddz_view(game: ddz.Game) -> dict:
-    # bot_pause 告诉网页：等机器人出牌时该停多久。服务器说了算，网页照着等。
-    return {"play_id": game.id, "bot_pause": ddz_pause(game), **ddz.view_for(game, guest_ddz_human(game))}
-
-
-def guest_ddz_move(play_id: str, kind: str, payload=None) -> dict:
-    """网页发来一步。
-
-    这里只走人的那一步，机器人交给网页停一下再调 /advance，
-    否则玩家一出牌，两个机器人立刻跟着出，牌桌上什么都看不清。
-    """
-    game = guest_ddz_game(play_id)
-    pid = guest_ddz_human(game)
-    if kind == "bid":
-        problem = ddz.bid(game, pid, payload)
-    elif kind == "play":
-        problem = ddz.play(game, pid, payload)
-    elif kind == "pass":
-        problem = ddz.pass_turn(game, pid)
-    else:
-        problem = ddz.surrender(game, pid)
-    if problem:
-        raise HTTPException(status_code=400, detail=problem)
-    state = guest_ddz_view(game)
-    if game.phase == "finished":
-        hub.ddz_games.pop(game.id, None)
-    return state
-
-
-@app.post("/api/test/ddz")
-def test_ddz_start():
-    """斗地主试玩。不需要登录，不写历史。"""
-    return guest_ddz_view(new_guest_ddz_game())
-
-
-@app.get("/api/test/ddz/{play_id}")
-def test_ddz_state(play_id: str):
-    return guest_ddz_view(guest_ddz_game(play_id))
-
-
-@app.post("/api/test/ddz/{play_id}/advance")
-def test_ddz_advance(play_id: str):
-    """让机器人走一步。网页每停一下催一次，出牌顺序才看得清。
-
-    现在不是机器人动的时候，就把当前局面原样还回去，不改动任何东西。
-    """
-    game = guest_ddz_game(play_id)
-    if not ddz.is_bot_turn(game):
-        return guest_ddz_view(game)
-    ddz.bot_step(game)
-    state = guest_ddz_view(game)
-    if game.phase == "finished":
-        hub.ddz_games.pop(game.id, None)
-    return state
-
-
-@app.post("/api/test/ddz/{play_id}/bid")
-def test_ddz_bid(play_id: str, body: DdzBidIn):
-    return guest_ddz_move(play_id, "bid", body.score)
-
-
-@app.post("/api/test/ddz/{play_id}/play")
-def test_ddz_play(play_id: str, body: DdzPlayIn):
-    return guest_ddz_move(play_id, "play", body.cards)
-
-
-@app.post("/api/test/ddz/{play_id}/pass")
-def test_ddz_pass(play_id: str):
-    return guest_ddz_move(play_id, "pass")
-
-
-@app.post("/api/test/ddz/{play_id}/surrender")
-def test_ddz_surrender(play_id: str):
-    return guest_ddz_move(play_id, "surrender")
-
-
-@app.post("/api/test/ddz/{play_id}/hint")
-def test_ddz_hint(play_id: str):
-    """提示：服务器算出几种能打的牌，网页拿去点亮手牌。这一步不改局面。"""
-    game = guest_ddz_game(play_id)
-    pid = guest_ddz_human(game)
-    if game.phase != "playing" or game.turn != pid:
-        raise HTTPException(status_code=400, detail="现在不是你出牌")
-    return {"options": ddz.hint_options(game.players[pid].hand, game.top)}
 
 
 async def push(user_id: int, payload: dict) -> None:
@@ -658,17 +472,12 @@ async def send_error(socket: WebSocket, message: str) -> None:
 
 
 def start_solo_game(user: User) -> Game:
-    db = SessionLocal()
-    try:
-        cards = load_deck(db, user.id)
-    finally:
-        db.close()
     game = new_game(
         game_id=new_token()[:8],
         mode="solo",
         a_id=str(user.id),
         a_name=user.nickname,
-        a_deck=cards,
+        a_deck=default_deck(),
         b_id="bot",
         b_name="电脑",
         b_deck=bot_deck(),
@@ -680,21 +489,15 @@ def start_solo_game(user: User) -> Game:
 
 
 def start_match_game(first: User, second: User) -> Game:
-    db = SessionLocal()
-    try:
-        first_cards = load_deck(db, first.id)
-        second_cards = load_deck(db, second.id)
-    finally:
-        db.close()
     game = new_game(
         game_id=new_token()[:8],
         mode="match",
         a_id=str(first.id),
         a_name=first.nickname,
-        a_deck=first_cards,
+        a_deck=default_deck(),
         b_id=str(second.id),
         b_name=second.nickname,
-        b_deck=second_cards,
+        b_deck=default_deck(),
     )
     hub.games[game.id] = game
     hub.seat[first.id] = game.id
@@ -791,10 +594,14 @@ async def _ddz_pump(game: ddz.Game) -> None:
     """
     try:
         while True:
+            if hub.ddz_games.get(game.id) is not game:
+                return
             if game.phase == "finished" or not ddz.is_bot_turn(game):
                 return
             await asyncio.sleep(ddz_pause(game))
-            # 睡着的这段时间里可能有人认输，局面已经结束了。
+            # 睡着的这段时间里可能有人认输、掉线或退出，局面可能已经不存在了。
+            if hub.ddz_games.get(game.id) is not game:
+                return
             if game.phase == "finished" or not ddz.is_bot_turn(game):
                 return
             ddz.bot_step(game)
@@ -836,12 +643,244 @@ def start_ddz_match_game(user_ids: list[int]) -> ddz.Game | None:
     return game
 
 
+def new_room_code() -> str:
+    """生成一个当前没被占用的六位好友房房间号。"""
+    for _ in range(100):
+        code = "".join(secrets.choice(ROOM_CODE_CHARS) for _ in range(ROOM_CODE_LENGTH))
+        if code not in hub.friend_rooms:
+            return code
+    raise RuntimeError("好友房房间号暂时用完了")
+
+
+def room_payload(room: dict) -> dict:
+    members = []
+    for uid in room["members"]:
+        user = load_user(uid)
+        if user is not None:
+            members.append(
+                {
+                    "id": uid,
+                    "nickname": user.nickname,
+                    "is_host": uid == room["host_id"],
+                }
+            )
+    return {
+        "type": "room_state",
+        "code": room["code"],
+        "game": room["game"],
+        "capacity": ROOM_CAPACITY[room["game"]],
+        "host_id": room["host_id"],
+        "members": members,
+    }
+
+
+async def broadcast_room(room: dict) -> None:
+    # 等待房可能在几个 await 之间已经开局或被解散，别再把旧状态推出去。
+    if hub.friend_rooms.get(room["code"]) is not room:
+        return
+    payload = room_payload(room)
+    for uid in list(room["members"]):
+        await push(uid, payload)
+
+
+def remove_from_matchmaking(user_id: int) -> None:
+    if hub.waiting_user == user_id:
+        hub.waiting_user = None
+    if user_id in hub.ddz_waiting:
+        hub.ddz_waiting.remove(user_id)
+
+
+async def leave_friend_room(user_id: int, notify_self: bool = False, message: str = "已离开好友房") -> bool:
+    """把玩家从好友房移除；房间还有人就把新房主和成员状态推给剩下的人。"""
+    code = hub.room_member.pop(user_id, None)
+    if code is None:
+        return False
+    room = hub.friend_rooms.get(code)
+    if room is None:
+        return False
+    if user_id in room["members"]:
+        room["members"].remove(user_id)
+    if notify_self:
+        await push(user_id, {"type": "room_left", "code": code, "message": message})
+    if not room["members"]:
+        hub.friend_rooms.pop(code, None)
+        return True
+    if room["host_id"] == user_id:
+        room["host_id"] = room["members"][0]
+    await broadcast_room(room)
+    return True
+
+
+async def start_friend_room_game(room: dict) -> None:
+    """好友房凑齐人数：收起等待房，按照成员顺序开始一局匹配对局。"""
+    code = room["code"]
+    game_kind = room["game"]
+    members = list(room["members"])
+    hub.friend_rooms.pop(code, None)
+    for uid in members:
+        hub.room_member.pop(uid, None)
+        remove_from_matchmaking(uid)
+        if game_kind == "poker":
+            release_poker_seat(uid)
+        else:
+            release_ddz_seat(uid)
+
+    if game_kind == "poker":
+        db = SessionLocal()
+        try:
+            users = [db.get(User, uid) for uid in members]
+        finally:
+            db.close()
+        if len(members) != ROOM_CAPACITY["poker"] or any(user is None for user in users):
+            for uid in members:
+                await push(uid, {"type": "error", "message": "好友房开局失败，请重新创建房间"})
+                await push(uid, {"type": "room_left", "code": code, "message": "好友房已关闭"})
+            return
+        game = start_match_game(users[0], users[1])
+        await push_game(game)
+        return
+
+    game = start_ddz_match_game(members)
+    if game is None:
+        for uid in members:
+            await push(uid, {"type": "error", "message": "好友房开局失败，请重新创建房间"})
+            await push(uid, {"type": "room_left", "code": code, "message": "好友房已关闭"})
+        return
+    await push_ddz(game)
+
+
+async def on_room_create(socket: WebSocket, user_id: int, game: str) -> None:
+    if game not in ROOM_CAPACITY:
+        await send_error(socket, "只能创建抽牌比点或斗地主的好友房")
+        return
+    active = active_game(user_id) if game == "poker" else active_ddz_game(user_id)
+    if active is not None:
+        await send_error(socket, "请先结束当前对局，再创建好友房")
+        return
+    await leave_friend_room(user_id, notify_self=True, message="已离开上一个好友房")
+    remove_from_matchmaking(user_id)
+    code = new_room_code()
+    room = {
+        "code": code,
+        "game": game,
+        "host_id": user_id,
+        "members": [user_id],
+    }
+    hub.friend_rooms[code] = room
+    hub.room_member[user_id] = code
+    await broadcast_room(room)
+
+
+async def on_room_join(socket: WebSocket, user_id: int, raw_code: object) -> None:
+    code = str(raw_code or "").strip().upper()
+    if len(code) != ROOM_CODE_LENGTH or any(ch not in ROOM_CODE_CHARS for ch in code):
+        await send_error(socket, "房间号不存在，请检查后重试")
+        return
+    room = hub.friend_rooms.get(code)
+    if room is None:
+        await send_error(socket, "房间号不存在或房间已解散")
+        return
+    if user_id in room["members"]:
+        await push(user_id, room_payload(room))
+        return
+    if len(room["members"]) >= ROOM_CAPACITY[room["game"]]:
+        await send_error(socket, "这个好友房已经满了")
+        return
+    active = active_game(user_id) if room["game"] == "poker" else active_ddz_game(user_id)
+    if active is not None:
+        await send_error(socket, "请先结束当前对局，再加入好友房")
+        return
+    await leave_friend_room(user_id, notify_self=True, message="已离开上一个好友房")
+    remove_from_matchmaking(user_id)
+    # 离开旧房间的过程里，目标房间可能已经解散或被别人坐满。
+    room = hub.friend_rooms.get(code)
+    if room is None:
+        await send_error(socket, "房间已解散，请让朋友重新创建一个")
+        return
+    if user_id in room["members"]:
+        await push(user_id, room_payload(room))
+        return
+    if len(room["members"]) >= ROOM_CAPACITY[room["game"]]:
+        await send_error(socket, "这个好友房已经满了")
+        return
+    room["members"].append(user_id)
+    hub.room_member[user_id] = code
+    if len(room["members"]) >= ROOM_CAPACITY[room["game"]]:
+        await start_friend_room_game(room)
+    else:
+        await broadcast_room(room)
+
+
+async def on_room_leave(socket: WebSocket, user_id: int) -> None:
+    code = hub.room_member.get(user_id)
+    await leave_friend_room(user_id, notify_self=False)
+    await push(
+        user_id,
+        {
+            "type": "room_left",
+            "code": code or "",
+            "message": "已离开好友房" if code else "你不在好友房中",
+        },
+    )
+
+
+async def on_quick_message(socket: WebSocket, user_id: int, message: dict) -> None:
+    """转发固定的短语 / 表情；只限房间对局，内容以服务端白名单为准。"""
+    game_kind = message.get("game")
+    key = str(message.get("id", ""))
+    info = QUICK_MESSAGES.get(key)
+    if game_kind not in ("poker", "ddz") or info is None:
+        await send_error(socket, "只能发送预设的短语或表情")
+        return
+
+    if game_kind == "poker":
+        seat = hub.seat.get(user_id)
+        game = hub.games.get(seat) if seat else None
+        if game is None or game.mode != "match" or str(user_id) not in game.players:
+            await send_error(socket, "快捷互动只能在房间对局中使用")
+            return
+        recipients = [int(pid) for pid in game.order if pid.isdigit()]
+    else:
+        seat = hub.ddz_seat.get(user_id)
+        game = hub.ddz_games.get(seat) if seat else None
+        if game is None or game.mode != "match" or str(user_id) not in game.players:
+            await send_error(socket, "快捷互动只能在房间对局中使用")
+            return
+        recipients = [int(pid) for pid in game.order if pid.isdigit()]
+
+    now = time.monotonic()
+    if now - hub.quick_at.get(user_id, 0.0) < QUICK_COOLDOWN:
+        await send_error(socket, "发得太快了，稍等一下")
+        return
+    hub.quick_at[user_id] = now
+
+    user = load_user(user_id)
+    payload = {
+        "type": "quick_message",
+        "game": game_kind,
+        "id": key,
+        "from": user_id,
+        "name": user.nickname if user is not None else "旅人",
+        "kind": info["kind"],
+        "text": info["text"],
+    }
+    for pid in recipients:
+        await push(pid, payload)
+
+
 async def on_hello(socket: WebSocket, token: str) -> int | None:
     user = user_by_token(token)
     if user is None:
         await send_error(socket, "登录已失效，请重新登录")
         return None
+    previous = hub.sockets.get(user.id)
     hub.sockets[user.id] = socket
+    # 同一个账号只保留最新连接；旧页面上的令牌也会因重新登录而失效。
+    if previous is not None and previous is not socket:
+        try:
+            await previous.close(code=4001, reason="账号已在另一处登录")
+        except Exception:
+            pass
     await socket.send_json({"type": "ready", "name": user.nickname})
     seat = hub.seat.get(user.id)
     if seat and seat in hub.games:
@@ -855,6 +894,9 @@ async def on_hello(socket: WebSocket, token: str) -> int | None:
         await socket.send_json(ddz_payload(hub.ddz_games[ddz_seat], str(user.id)))
         # 接回来的时候机器人可能正等着动。
         start_ddz_pump(hub.ddz_games[ddz_seat])
+    room_code = hub.room_member.get(user.id)
+    if room_code and room_code in hub.friend_rooms:
+        await socket.send_json(room_payload(hub.friend_rooms[room_code]))
     return user.id
 
 
@@ -862,6 +904,7 @@ async def on_start_solo(socket: WebSocket, user_id: int) -> None:
     if active_game(user_id) is not None:
         await send_error(socket, "请先结束当前对局（可以投降）")
         return
+    await leave_friend_room(user_id, notify_self=True)
     release_poker_seat(user_id)
     if hub.waiting_user == user_id:
         hub.waiting_user = None
@@ -882,6 +925,7 @@ async def on_start_match(socket: WebSocket, user_id: int) -> None:
     if active_game(user_id) is not None:
         await send_error(socket, "请先结束当前对局（可以投降）")
         return
+    await leave_friend_room(user_id, notify_self=True)
     release_poker_seat(user_id)
     if hub.waiting_user == user_id:
         await send_error(socket, "已经在等待对手")
@@ -998,6 +1042,7 @@ async def on_ddz_solo(socket: WebSocket, user_id: int) -> None:
     if active_ddz_game(user_id) is not None:
         await send_error(socket, "你还有一局斗地主没打完（可以认输）")
         return
+    await leave_friend_room(user_id, notify_self=True)
     release_ddz_seat(user_id)
     user = load_user(user_id)
     if user is None:
@@ -1014,6 +1059,7 @@ async def on_ddz_match(socket: WebSocket, user_id: int) -> None:
     if active_ddz_game(user_id) is not None:
         await send_error(socket, "你还有一局斗地主没打完（可以认输）")
         return
+    await leave_friend_room(user_id, notify_self=True)
     release_ddz_seat(user_id)
     if user_id in hub.ddz_waiting:
         await send_error(socket, "已经在等待其他玩家")
@@ -1162,9 +1208,26 @@ async def websocket_endpoint(socket: WebSocket):
                     await send_error(socket, "请先登录")
                     continue
                 user_id = await on_hello(socket, str(message.get("token", "")))
+                if user_id is None:
+                    await socket.close(code=4401)
+                    return
                 continue
             if kind == "hello":
-                user_id = await on_hello(socket, str(message.get("token", "")))
+                new_user_id = await on_hello(socket, str(message.get("token", "")))
+                if new_user_id is None:
+                    await socket.close(code=4401)
+                    return
+                if new_user_id != user_id:
+                    if hub.sockets.get(user_id) is socket:
+                        hub.sockets.pop(user_id, None)
+                    if hub.waiting_user == user_id:
+                        hub.waiting_user = None
+                    if user_id in hub.ddz_waiting:
+                        hub.ddz_waiting.remove(user_id)
+                    abandon_solo_games(user_id)
+                    await leave_friend_room(user_id)
+                    hub.quick_at.pop(user_id, None)
+                user_id = new_user_id
             elif kind == "start_solo":
                 await on_start_solo(socket, user_id)
             elif kind == "start_match":
@@ -1175,6 +1238,14 @@ async def websocket_endpoint(socket: WebSocket):
                 await on_action(socket, user_id, kind, message.get("card"))
             elif kind == "rematch":
                 await on_rematch(socket, user_id)
+            elif kind == "room_create":
+                await on_room_create(socket, user_id, str(message.get("game", "")))
+            elif kind == "room_join":
+                await on_room_join(socket, user_id, message.get("code"))
+            elif kind == "room_leave":
+                await on_room_leave(socket, user_id)
+            elif kind == "quick_message":
+                await on_quick_message(socket, user_id, message)
             elif kind == "ddz_solo":
                 await on_ddz_solo(socket, user_id)
             elif kind == "ddz_match":
@@ -1200,6 +1271,8 @@ async def websocket_endpoint(socket: WebSocket):
             if user_id in hub.ddz_waiting:
                 hub.ddz_waiting.remove(user_id)
             abandon_solo_games(user_id)
+            await leave_friend_room(user_id)
+            hub.quick_at.pop(user_id, None)
 
 
 app.mount("/", StaticFiles(directory=FRONTEND, html=True), name="frontend")

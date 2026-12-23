@@ -50,11 +50,11 @@ def card_info(card: str) -> dict:
 
 
 def check_deck(cards: list[str]) -> str | None:
-    """牌组合不合法。合法时返回 None，方便直接当错误信息用。"""
+    """牌库合不合法。合法时返回 None，方便直接当错误信息用。"""
     if len(cards) != DECK_SIZE:
-        return f"牌组必须正好 {DECK_SIZE} 张"
+        return f"牌库必须正好 {DECK_SIZE} 张"
     if len(set(cards)) != DECK_SIZE:
-        return "牌组里不能有重复的牌"
+        return "牌库里不能有重复的牌"
     valid = set(all_cards())
     for card in cards:
         if card not in valid:
@@ -63,7 +63,7 @@ def check_deck(cards: list[str]) -> str | None:
 
 
 def default_deck() -> list[str]:
-    """新用户的 10 张牌：黑桃、红心交替，从 A 往下。"""
+    """抽牌比点里玩家统一使用的 10 张牌：黑桃、红心交替，从 A 往下。"""
     cards = []
     for index, rank in enumerate(["A", "K", "Q", "J", "10", "9", "8", "7", "6", "5"]):
         suit = "S" if index % 2 == 0 else "H"
@@ -72,7 +72,7 @@ def default_deck() -> list[str]:
 
 
 def bot_deck() -> list[str]:
-    """电脑的 10 张牌，和默认牌组不重复，方便看日志。"""
+    """电脑的 10 张牌，和玩家的默认牌库不重复，方便看日志。"""
     cards = []
     for index, rank in enumerate(["A", "K", "Q", "J", "10", "9", "8", "7", "6", "5"]):
         suit = "D" if index % 2 == 0 else "C"
@@ -90,15 +90,15 @@ def rules_text() -> dict:
         "win_score": WIN_SCORE,
         "lines": [
             "这是双人初级牌戏，用来演示发牌、抓牌、合法性、联网和胜负判定。",
-            f"每位玩家用自己的 {DECK_SIZE} 张牌组。可以在「牌组管理」里改，下一局生效。",
+            f"每位玩家使用同一套固定的 {DECK_SIZE} 张点数牌，每局开始时由服务器重新洗牌。",
             f"统一发牌：开局只由服务器发牌，双方各 {OPENING_HAND} 张，客户端不能自己发。",
-            f"个性化抓牌：轮到你时，可以从自己的牌组抓 1 张。手牌最多 {HAND_LIMIT} 张，每回合限 1 次。",
+            f"抓牌：轮到你时，可以从自己的牌库抓 1 张。手牌最多 {HAND_LIMIT} 张，每回合限 1 次。",
             "出牌：打出手里的 1 张。牌不在手牌里、还没轮到你、对局已结束，服务器都会拒绝。",
             "双方各出 1 张后比点数。A 最大，2 最小，花色不计。更大的得 1 分，相同算平局。",
             f"先得到 {WIN_SCORE} 分的人获胜。",
-            "轮到你时，手里和牌组都没有牌，判你输。",
+            "轮到你时，手里和牌库都没有牌，判你输。",
             "投降会立刻判负，并写入历史记录。",
-            "开始游戏是对电脑。房间匹配需要两位已经登录的玩家。",
+            "「人机对局」的对手是灰烬看守；「房间匹配」需要两位已经登录的玩家。",
             "谁赢了只由服务器计算。网页只负责把你的动作送上去。",
         ],
     }
@@ -147,7 +147,7 @@ def _say(game: Game, text: str) -> None:
 
 
 def assert_conserved(game: Game) -> None:
-    """每名玩家的牌永远是牌组张数。用来抓住发牌、抓牌、出牌写错。"""
+    """每名玩家的牌永远是牌库张数。用来抓住发牌、抓牌、出牌写错。"""
     for player in game.players.values():
         zone = list(player.deck) + list(player.hand) + list(player.discard)
         if player.table_card:
@@ -171,7 +171,7 @@ def new_game(
     for name, deck in ((a_name, a_deck), (b_name, b_deck)):
         problem = check_deck(deck)
         if problem:
-            raise ValueError(f"{name}的牌组不合法：{problem}")
+            raise ValueError(f"{name}的牌库不合法：{problem}")
 
     deck_a = list(a_deck)
     deck_b = list(b_deck)
@@ -199,7 +199,7 @@ def new_game(
 def deal_opening(game: Game) -> None:
     """统一发牌：两位玩家走同一个循环，张数都是 OPENING_HAND。
 
-    牌组列表的最后一张当作牌顶。
+    牌库列表的最后一张当作牌顶。
     """
     for pid in game.order:
         player = game.players[pid]
@@ -228,7 +228,7 @@ def _knock_out_if_stuck(game: Game, pid: str) -> None:
 
 
 def draw(game: Game, pid: str) -> str | None:
-    """个性化抓牌：只从这名玩家自己的牌组顶抽 1 张。
+    """抓牌：只从这名玩家自己的牌库顶抽 1 张。
 
     成功返回 None，失败返回给玩家看的原因。
     """
@@ -241,10 +241,10 @@ def draw(game: Game, pid: str) -> str | None:
     if len(player.hand) >= HAND_LIMIT:
         return f"手牌已满（最多 {HAND_LIMIT} 张）"
     if not player.deck:
-        return "你的牌组已经空了"
+        return "你的牌库已经空了"
     player.hand.append(player.deck.pop())
     player.drew_this_turn = True
-    _say(game, f"{player.name} 从自己的牌组抓了 1 张")
+    _say(game, f"{player.name} 从自己的牌库抓了 1 张")
     assert_conserved(game)
     return None
 

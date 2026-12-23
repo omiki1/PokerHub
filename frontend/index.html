@@ -9,342 +9,782 @@
 <body>
   <div class="embers" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
   <div id="app" v-cloak>
-    <header class="top">
-      <div class="brand">
-        <img class="sigil" src="/art/sigil.jpg" alt="">
-        <div>
-          <p class="eyebrow">灰烬圣约</p>
-          <h1>PokerHub</h1>
-        </div>
-      </div>
-      <p class="who" v-if="user">
-        <b>{{ user.nickname }}</b>
-        <span>{{ user.wins }} 胜 {{ user.losses }} 负</span>
-      </p>
-      <p class="who guest" v-else>
-        <b>无名旅人</b>
-        <span>尚未立誓 · 可直接入局</span>
-      </p>
-    </header>
+    <div v-if="!authReady" class="boot-screen" role="status" aria-live="polite">
+      <img class="boot-sigil" src="/art/sigil.jpg" alt="">
+      <p class="eyebrow">灰烬圣约</p>
+      <p class="boot-text">正在确认你的旅人印记…</p>
+      <span class="boot-line" aria-hidden="true"></span>
+    </div>
 
-    <nav class="actions" aria-label="功能">
-      <button type="button" :class="{ on: panel === 'login' }" @click="openPanel('login')">注册登录</button>
-      <button type="button" :class="{ on: panel === 'profile' }" @click="openPanel('profile')">个人信息</button>
-      <button type="button" :class="{ on: panel === 'deck' }" @click="openPanel('deck')">牌组管理</button>
-      <button type="button" :class="{ on: panel === 'rules' }" @click="openPanel('rules')">规则说明</button>
-      <button type="button" :class="{ on: panel === 'history' }" @click="openPanel('history')">历史记录</button>
-      <button type="button" :class="{ on: panel === 'game' }" @click="startSolo">开始游戏</button>
-      <button type="button" :class="{ on: panel === 'match' && waitGame === 'poker' }" @click="startMatch">房间匹配</button>
-      <button type="button" :class="{ on: panel === 'ddz' && ddzMode === 'solo' }" @click="startDdzSolo">斗地主人机</button>
-      <button
-        type="button"
-        :class="{ on: (panel === 'match' && waitGame === 'ddz') || (panel === 'ddz' && ddzMode === 'match') }"
-        @click="startDdzMatch"
-      >斗地主房间</button>
-      <button type="button" class="danger" @click="surrender">投降</button>
-    </nav>
-
-    <p class="note" :class="{ bad: messageBad }" v-if="message">{{ message }}</p>
-
-    <section v-if="panel === 'login'" class="panel lobby">
-      <div class="pitch">
-        <p class="kicker">第一夜</p>
-        <h2>先得三分，才能活过这一夜。</h2>
-        <p>千年前，灰烬王庭把命运封进四色牌。黑棘、赤焰、星晶、森誓四家已灭，只留下一条规矩。</p>
-        <p>你是未经加冕的旅人。对面坐着灰烬看守。发牌、判牌和胜负都由誓约裁定。</p>
-        <ul class="houses">
-          <li><b>♠</b>黑棘</li>
-          <li><b class="hot">♥</b>赤焰</li>
-          <li><b class="hot">♦</b>星晶</li>
-          <li><b>♣</b>森誓</li>
-        </ul>
-        <button type="button" class="solid" @click="startSolo">免登录，和电脑打一局</button>
-      </div>
-      <div class="sheet">
-        <h2>{{ authMode === 'login' ? '登录' : '注册' }}</h2>
-        <p v-if="user">当前账号是 {{ user.nickname }}（{{ user.username }}）。</p>
-        <div class="switch">
-          <button type="button" :class="{ on: authMode === 'login' }" @click="authMode = 'login'">登录</button>
-          <button type="button" :class="{ on: authMode === 'register' }" @click="authMode = 'register'">注册</button>
-        </div>
-        <form @submit.prevent="submitAuth">
-          <label>用户名<input v-model.trim="form.username" maxlength="16" autocomplete="username" required></label>
-          <label>密码<input v-model="form.password" type="password" maxlength="32" autocomplete="current-password" required></label>
-          <button type="submit" class="solid">{{ authMode === 'login' ? '登录' : '注册并进入' }}</button>
-        </form>
-        <button v-if="user" type="button" class="ghost" @click="logout">退出登录</button>
-      </div>
-    </section>
-
-    <section v-else-if="panel === 'profile'" class="panel sheet-page">
-      <div class="page-head">
-        <div>
-          <p class="kicker">账号</p>
-          <h2>个人信息</h2>
-        </div>
-      </div>
-      <p>用户名 {{ user.username }}，不能修改。战绩来自已经结束的对局。</p>
-      <div class="stats">
-        <div><b>{{ user.wins }}</b><span>胜</span></div>
-        <div><b>{{ user.losses }}</b><span>负</span></div>
-      </div>
-      <form @submit.prevent="saveProfile">
-        <label>昵称<input v-model.trim="form.nickname" maxlength="16" required></label>
-        <button type="submit" class="solid">保存昵称</button>
-      </form>
-    </section>
-
-    <section v-else-if="panel === 'deck'" class="panel sheet-page">
-      <div class="page-head">
-        <div>
-          <p class="kicker">下一局生效</p>
-          <h2>牌组管理</h2>
-        </div>
-        <p class="count" :class="{ ready: selected.length === 10 }">{{ selected.length }}<small>/ 10</small></p>
-      </div>
-      <p>点选正好 10 张。保存后从下一局开始用新牌组，当前这一局不会换牌。</p>
-      <div class="catalog">
-        <button
-          v-for="card in catalog"
-          :key="card.code"
-          type="button"
-          class="card mini"
-          :class="{ red: card.red, on: selected.includes(card.code) }"
-          :aria-pressed="selected.includes(card.code) ? 'true' : 'false'"
-          @click="toggleCard(card.code)"
-        >
-          <span class="corner"><b>{{ card.rank }}</b><i>{{ suitSymbol(card.suit) }}</i></span>
-          <span class="pip" aria-hidden="true">{{ suitSymbol(card.suit) }}</span>
-        </button>
-      </div>
-      <button type="button" class="solid" @click="saveDeck">保存牌组</button>
-    </section>
-
-    <section v-else-if="panel === 'rules'" class="panel sheet-page">
-      <div class="page-head">
-        <div>
-          <p class="kicker">誓约条文</p>
-          <h2>{{ rules.title || '规则说明' }}</h2>
-        </div>
-      </div>
-      <div class="switch">
-        <button type="button" :class="{ on: rulesGame === 'poker' }" @click="showRules('poker')">抽牌比点</button>
-        <button type="button" :class="{ on: rulesGame === 'ddz' }" @click="showRules('ddz')">斗地主</button>
-      </div>
-      <template v-if="rulesGame === 'poker'">
-        <p>四家花色只是旧日的名字。比大小时花色不作数，先得到三分的人离开牌桌。</p>
-        <ul class="houses houses-inline">
-          <li><b>♠</b>黑棘</li>
-          <li><b class="hot">♥</b>赤焰</li>
-          <li><b class="hot">♦</b>星晶</li>
-          <li><b>♣</b>森誓</li>
-        </ul>
-      </template>
-      <p v-else>一副 54 张，三个人打。地主一个人一方，另外两个农民一方。</p>
-      <ol class="rules">
-        <li v-for="(line, index) in rules.lines" :key="index">{{ line }}</li>
-      </ol>
-    </section>
-
-    <section v-else-if="panel === 'history'" class="panel sheet-page">
-      <div class="page-head">
-        <div>
-          <p class="kicker">最近 20 局</p>
-          <h2>历史记录</h2>
-        </div>
-      </div>
-      <p v-if="history.length === 0" class="empty-copy">还没有打完的对局。</p>
-      <div v-else class="history">
-        <article v-for="row in history" :key="row.id">
+    <main v-else-if="!user" class="auth-page">
+      <section class="auth-story" aria-label="PokerHub 牌局世界">
+        <header class="auth-brand">
+          <img class="auth-sigil" src="/art/sigil.jpg" alt="灰烬圣约徽记">
           <div>
-            <b>{{ loreName(row.opponent_name) }}</b>
-            <span>{{ row.created_at }} · {{ row.mode }}</span>
+            <p class="eyebrow">灰烬圣约</p>
+            <h1>PokerHub</h1>
           </div>
-          <div class="score-pair" v-if="row.game === 'ddz'">{{ signed(row.my_score - row.opp_score) }} 分</div>
-          <div class="score-pair" v-else>{{ row.my_score }} : {{ row.opp_score }}</div>
-          <em :class="row.result === '胜' ? 'good' : 'bad'">{{ row.result }}</em>
-          <p>{{ loreLine(row.reason) }}</p>
-        </article>
-      </div>
-    </section>
+          <span class="auth-brand-tag">第一夜</span>
+        </header>
 
-    <section v-else-if="panel === 'match'" class="panel sheet-page">
-      <div class="page-head">
-        <div>
-          <p class="kicker">{{ waitGame === 'ddz' ? '三位玩家' : '两位玩家' }}</p>
-          <h2>房间匹配</h2>
+        <div class="auth-copy">
+          <p class="kicker">THE ASHEN COVENANT</p>
+          <h2>先得三分，<br>才能活过这一夜。</h2>
+          <p class="auth-lead">古老大厅的门只为立下誓约的旅人敞开。以四色牌为契，与灰烬看守对坐，或邀另一位旅人同桌。</p>
+          <ul class="houses auth-houses" aria-label="四色花色">
+            <li><b>♠</b>黑棘</li>
+            <li><b class="hot">♥</b>赤焰</li>
+            <li><b class="hot">♦</b>星晶</li>
+            <li><b>♣</b>森誓</li>
+          </ul>
         </div>
-      </div>
-      <p v-if="waitGame === 'ddz'">斗地主需要三位已登录的玩家。人不够就会停在这里等待。</p>
-      <p v-else>两位已登录的玩家会配到同一局。只有一个人时，会停在这里等待。</p>
-      <p class="wait" v-if="waiting">{{ waitText }}</p>
-      <button type="button" class="ghost" :disabled="!waiting" @click="cancelMatch">取消等待</button>
-    </section>
 
-    <section v-else-if="panel === 'ddz'" class="panel table-panel">
-      <div v-if="!ddz" class="empty-table">
-        <p class="kicker">三缺一</p>
-        <h2>斗地主还差人。</h2>
-        <p>点「斗地主人机」和两位看守打一局，或点「斗地主房间」等第三位旅人。</p>
-      </div>
-      <template v-else>
-        <div class="table-layout">
+        <div class="auth-cards" aria-hidden="true">
+          <img class="auth-card auth-card-back" src="/art/cardback.jpg" alt="">
+          <img class="auth-card auth-card-front" src="/art/cardback.jpg" alt="">
+          <div class="auth-card-note">
+            <span>♠</span>
+            <p><b>灰烬王庭</b><small>ASHEN COURT · 四色圣约</small></p>
+          </div>
+        </div>
+
+        <footer class="auth-story-foot" aria-label="玩法">
+          <span><i></i>抽牌比点</span>
+          <span><i></i>斗地主</span>
+          <span><i></i>实时对局</span>
+          <span class="auth-story-seal">EST. 第一夜</span>
+        </footer>
+      </section>
+
+      <section class="auth-panel" aria-labelledby="auth-heading">
+        <div class="auth-panel-head">
+          <p class="kicker">旅人登记处</p>
+          <h2 id="auth-heading">{{ authMode === 'login' ? '欢迎回来' : '立下新誓约' }}</h2>
+          <p>{{ authMode === 'login' ? '出示你的旅人印记，继续未完的牌局。' : '留下一个名字，领取属于你的旅人印记。' }}</p>
+        </div>
+
+        <div class="auth-tabs" role="tablist" aria-label="账号入口" @keydown="onAuthTabKeydown">
+          <button
+            id="auth-tab-login"
+            ref="loginTab"
+            type="button"
+            role="tab"
+            :class="{ on: authMode === 'login' }"
+            :aria-selected="authMode === 'login' ? 'true' : 'false'"
+            :tabindex="authMode === 'login' ? 0 : -1"
+            aria-controls="auth-form"
+            @click="setAuthMode('login')"
+          >登录</button>
+          <button
+            id="auth-tab-register"
+            ref="registerTab"
+            type="button"
+            role="tab"
+            :class="{ on: authMode === 'register' }"
+            :aria-selected="authMode === 'register' ? 'true' : 'false'"
+            :tabindex="authMode === 'register' ? 0 : -1"
+            aria-controls="auth-form"
+            @click="setAuthMode('register')"
+          >注册</button>
+        </div>
+
+        <p v-if="authNotice" class="auth-notice" role="status">{{ authNotice }}</p>
+
+        <form
+          id="auth-form"
+          class="auth-form"
+          role="tabpanel"
+          :aria-labelledby="authMode === 'login' ? 'auth-tab-login' : 'auth-tab-register'"
+          @submit.prevent="submitAuth"
+          novalidate
+        >
+          <div class="auth-field">
+            <label class="auth-field-label" for="auth-username">用户名</label>
+            <div class="auth-input" :class="{ invalid: authFieldErrors.username }">
+              <span class="auth-input-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"></circle><path d="M4.5 20c.8-3.6 3.7-5.5 7.5-5.5s6.7 1.9 7.5 5.5"></path></svg>
+              </span>
+              <input
+                id="auth-username"
+                ref="usernameInput"
+                v-model.trim="form.username"
+                name="username"
+                type="text"
+                maxlength="16"
+                autocomplete="username"
+                autocapitalize="none"
+                spellcheck="false"
+                :placeholder="authMode === 'login' ? '输入你的旅人代号' : '3–16 位字母、数字或下划线'"
+                :aria-invalid="authFieldErrors.username ? 'true' : 'false'"
+                aria-describedby="auth-username-hint"
+                @input="clearAuthField('username')"
+              >
+            </div>
+            <small id="auth-username-hint" class="auth-hint" :class="{ 'is-error': authFieldErrors.username }">{{ authFieldErrors.username || (authMode === 'register' ? '仅限字母、数字和下划线' : '请输入注册时使用的用户名') }}</small>
+          </div>
+
+          <div class="auth-field">
+            <label class="auth-field-label" for="auth-password">密码</label>
+            <div class="auth-input" :class="{ invalid: authFieldErrors.password }">
+              <span class="auth-input-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"></rect><path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7"></path></svg>
+              </span>
+              <input
+                id="auth-password"
+                v-model="form.password"
+                name="password"
+                :type="showPassword ? 'text' : 'password'"
+                maxlength="32"
+                :autocomplete="authMode === 'login' ? 'current-password' : 'new-password'"
+                :placeholder="authMode === 'login' ? '输入密码' : '设置 4–32 位密码'"
+                :aria-invalid="authFieldErrors.password ? 'true' : 'false'"
+                aria-describedby="auth-password-hint"
+                @input="clearAuthField('password')"
+              >
+              <button
+                type="button"
+                class="auth-eye"
+                :aria-label="showPassword ? '隐藏密码' : '显示密码'"
+                :aria-pressed="showPassword ? 'true' : 'false'"
+                @click="showPassword = !showPassword"
+              >{{ showPassword ? '隐藏' : '显示' }}</button>
+            </div>
+            <small id="auth-password-hint" class="auth-hint" :class="{ 'is-error': authFieldErrors.password }">{{ authFieldErrors.password || (authMode === 'register' ? '4–32 个字符' : '密码区分大小写') }}</small>
+          </div>
+
+          <div v-if="authMode === 'register'" class="auth-field">
+            <label class="auth-field-label" for="auth-confirm">确认密码</label>
+            <div class="auth-input" :class="{ invalid: authFieldErrors.confirm }">
+              <span class="auth-input-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"></rect><path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7"></path><path d="m9.2 15.6 1.9 1.9 3.8-3.8"></path></svg>
+              </span>
+              <input
+                id="auth-confirm"
+                v-model="form.confirm"
+                name="confirm"
+                :type="showConfirm ? 'text' : 'password'"
+                maxlength="32"
+                autocomplete="new-password"
+                placeholder="再次输入密码"
+                :aria-invalid="authFieldErrors.confirm ? 'true' : 'false'"
+                aria-describedby="auth-confirm-hint"
+                @input="clearAuthField('confirm')"
+              >
+              <button
+                type="button"
+                class="auth-eye"
+                :aria-label="showConfirm ? '隐藏确认密码' : '显示确认密码'"
+                :aria-pressed="showConfirm ? 'true' : 'false'"
+                @click="showConfirm = !showConfirm"
+              >{{ showConfirm ? '隐藏' : '显示' }}</button>
+            </div>
+            <small id="auth-confirm-hint" class="auth-hint" :class="{ 'is-error': authFieldErrors.confirm }">{{ authFieldErrors.confirm || '请与上面的密码保持一致' }}</small>
+          </div>
+
+          <p v-if="authError" class="auth-error" role="alert" aria-live="assertive">{{ authError }}</p>
+
+          <button type="submit" class="auth-submit" :class="{ busy: authBusy }" :disabled="authBusy">
+            <span>{{ authBusy ? (authMode === 'login' ? '正在确认印记…' : '正在书写誓约…') : (authMode === 'login' ? '进入牌局大厅' : '注册并进入大厅') }}</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15"></path><path d="m13 6 6 6-6 6"></path></svg>
+          </button>
+        </form>
+
+        <p class="auth-switch">
+          {{ authMode === 'login' ? '还没有旅人印记？' : '已经立下过誓约？' }}
+          <button type="button" @click="setAuthMode(authMode === 'login' ? 'register' : 'login')">{{ authMode === 'login' ? '注册新账号' : '返回登录' }}</button>
+        </p>
+
+        <p class="auth-assurance"><span aria-hidden="true">✦</span> 登录后可使用牌局、匹配、战绩与历史记录</p>
+      </section>
+    </main>
+
+    <template v-else>
+      <header class="top">
+        <div class="brand">
+          <img class="sigil" src="/art/sigil.jpg" alt="">
           <div>
-            <div class="ddz-bar">
-              <div class="ddz-stat"><span>玩法</span><b>{{ ddz.mode === 'solo' ? '人机' : '匹配' }}</b></div>
-              <div class="ddz-stat"><span>底分</span><b>{{ ddz.base }}</b></div>
-              <div class="ddz-stat"><span>倍数</span><b>{{ ddz.multiplier }}</b></div>
-              <div class="ddz-stat"><span>炸弹</span><b>{{ ddz.bombs }}</b></div>
-              <div class="ddz-stat" :class="{ bright: !ddz.bottom_hidden }">
-                <span>底牌</span>
-                <span class="chips" v-if="!ddz.bottom_hidden">
-                  <i v-for="card in ddz.bottom" :key="card" class="chip sm" :class="{ red: ddzRed(card) }">{{ ddzRank(card) }}</i>
-                </span>
-                <b v-else>?</b>
+            <p class="eyebrow">灰烬圣约</p>
+            <h1>PokerHub</h1>
+          </div>
+        </div>
+        <div class="account-bar">
+          <div class="who">
+            <span class="who-avatar" aria-hidden="true">{{ avatarLetter }}</span>
+            <span class="who-copy">
+              <b>{{ user.nickname }}</b>
+              <span>{{ user.wins }} 胜 · {{ user.losses }} 负</span>
+            </span>
+          </div>
+          <button type="button" class="logout-btn" @click="logout">退出登录</button>
+        </div>
+      </header>
+
+      <nav class="actions main-nav" aria-label="主要功能">
+        <button type="button" :class="{ on: panel === 'lobby' }" @click="openPanel('lobby')">大厅</button>
+        <button type="button" :class="{ on: panel === 'poker' }" @click="openPanel('poker')">抽牌比点</button>
+        <button type="button" :class="{ on: panel === 'ddz' }" @click="openPanel('ddz')">斗地主</button>
+        <button type="button" :class="{ on: panel === 'history' }" @click="openPanel('history')">历史记录</button>
+        <button type="button" :class="{ on: panel === 'profile' }" @click="openPanel('profile')">个人中心</button>
+      </nav>
+
+      <button
+        v-if="resumeTarget && panel !== resumeTarget"
+        type="button"
+        class="resume-strip"
+        @click="openPanel(resumeTarget)"
+      >
+        <span class="resume-dot" aria-hidden="true"></span>
+        <span>{{ waiting ? '正在匹配对手' : '有一局尚未结束' }} · {{ resumeTarget === 'ddz' ? '斗地主' : '抽牌比点' }}</span>
+        <b>返回牌桌 <span aria-hidden="true">→</span></b>
+      </button>
+
+      <p class="note" :class="{ bad: messageBad }" v-if="message">{{ message }}</p>
+
+      <section v-if="panel === 'lobby'" class="lobby-page">
+        <div class="lobby-hero">
+          <div class="lobby-hero-copy">
+            <p class="kicker">牌局大厅</p>
+            <h2>欢迎回来，{{ user.nickname }}。</h2>
+            <p>选一张牌桌落座，或者先看看战绩，再开始今晚的对局。</p>
+          </div>
+          <div class="lobby-record" aria-label="我的战绩">
+            <p class="kicker">我的战绩</p>
+            <div class="lobby-record-grid">
+              <div><b>{{ user.wins }}</b><span>胜</span></div>
+              <div><b>{{ user.losses }}</b><span>负</span></div>
+              <div><b>{{ user.wins + user.losses }}</b><span>总场次</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="lobby-section-head">
+          <div>
+            <p class="kicker">选择玩法</p>
+            <h3>今晚想坐哪一桌？</h3>
+          </div>
+          <span>进入玩法后，再选择人机对局或房间匹配</span>
+        </div>
+
+        <div class="game-launch-grid">
+          <article class="game-launch game-launch-poker">
+            <div class="game-launch-copy">
+              <p class="kicker">双人牌桌 · 先得三分</p>
+              <h3>抽牌比点</h3>
+              <p>双方轮流出牌比点，先拿到三分的人赢下这一夜。</p>
+              <div class="game-launch-tags"><span>人机对局</span><span>房间匹配</span></div>
+              <button type="button" class="game-enter" @click="openPanel('poker')">进入抽牌比点 <span aria-hidden="true">→</span></button>
+            </div>
+            <div class="game-launch-art poker-art" aria-hidden="true">
+              <span class="lobby-art-card black"><b>A</b><i>♠</i></span>
+              <span class="lobby-art-card red"><b>K</b><i>♥</i></span>
+            </div>
+          </article>
+
+          <article class="game-launch game-launch-ddz">
+            <div class="game-launch-copy">
+              <p class="kicker">三人牌桌 · 叫分定地主</p>
+              <h3>斗地主</h3>
+              <p>叫分抢地主，三位旅人一桌，先出完手牌的一方获胜。</p>
+              <div class="game-launch-tags"><span>人机对局</span><span>三人房间</span></div>
+              <button type="button" class="game-enter" @click="openPanel('ddz')">进入斗地主 <span aria-hidden="true">→</span></button>
+            </div>
+            <div class="game-launch-art ddz-art" aria-hidden="true">
+              <span class="lobby-art-card black sm">3<i>♣</i></span>
+              <span class="lobby-art-card red sm">J<i>♦</i></span>
+              <span class="lobby-art-card gold sm">王<i>★</i></span>
+            </div>
+          </article>
+        </div>
+
+        <div class="lobby-tools-grid">
+          <button type="button" class="lobby-tool" @click="openPanel('history')">
+            <span class="lobby-tool-icon" aria-hidden="true">≡</span>
+            <span class="lobby-tool-copy"><b>历史记录</b><small>回看最近 20 局的对局结果</small></span>
+            <span class="lobby-tool-arrow" aria-hidden="true">→</span>
+          </button>
+          <button type="button" class="lobby-tool" @click="openPanel('profile')">
+            <span class="lobby-tool-icon" aria-hidden="true">{{ avatarLetter }}</span>
+            <span class="lobby-tool-copy"><b>个人中心</b><small>修改昵称，查看账号与战绩</small></span>
+            <span class="lobby-tool-arrow" aria-hidden="true">→</span>
+          </button>
+        </div>
+      </section>
+
+      <section v-else-if="panel === 'history'" class="panel sheet-page">
+        <div class="page-head">
+          <div>
+            <p class="kicker">最近 20 局</p>
+            <h2>历史记录</h2>
+          </div>
+        </div>
+        <p v-if="history.length === 0" class="empty-copy">还没有打完的对局。</p>
+        <div v-else class="history">
+          <article v-for="row in history" :key="row.id">
+            <div>
+              <b>{{ loreName(row.opponent_name) }}</b>
+              <span>{{ row.created_at }} · {{ row.mode }}</span>
+            </div>
+            <div class="score-pair" v-if="row.game === 'ddz'">{{ signed(row.my_score - row.opp_score) }} 分</div>
+            <div class="score-pair" v-else>{{ row.my_score }} : {{ row.opp_score }}</div>
+            <em :class="row.result === '胜' ? 'good' : 'bad'">{{ row.result }}</em>
+            <p>{{ loreLine(row.reason) }}</p>
+          </article>
+        </div>
+      </section>
+
+      <section v-else-if="panel === 'profile'" class="panel sheet-page">
+        <div class="page-head">
+          <div>
+            <p class="kicker">账号与战绩</p>
+            <h2>个人中心</h2>
+          </div>
+        </div>
+        <p>用户名 {{ user.username }}，不能修改。战绩来自已经结束的对局。</p>
+        <div class="stats">
+          <div><b>{{ user.wins }}</b><span>胜</span></div>
+          <div><b>{{ user.losses }}</b><span>负</span></div>
+        </div>
+        <form @submit.prevent="saveProfile">
+          <label>昵称<input v-model.trim="form.nickname" maxlength="16" required></label>
+          <button type="submit" class="solid">保存昵称</button>
+        </form>
+      </section>
+
+    <template v-else-if="panel === 'ddz'">
+      <section v-if="ddz" class="panel table-panel ddz-panel">
+        <div class="table-layout ddz-layout">
+          <div class="ddz-main">
+            <!-- 顶部：玩法、底分、倍数、本局分值 -->
+            <div class="ddz-topbar">
+              <div class="ddz-brand">
+                <span class="ddz-brand-icon" aria-hidden="true">♠</span>
+                <div>
+                  <small>{{ ddz.mode === 'solo' ? '人机对局' : '三人房间' }}</small>
+                  <strong>斗地主</strong>
+                </div>
+              </div>
+              <div class="ddz-scoreboard" aria-label="计分">
+                <div class="ddz-metric"><span>底分</span><b>{{ ddz.base }}</b></div>
+                <i class="ddz-op">×</i>
+                <div class="ddz-metric"><span>倍数</span><b>{{ ddz.multiplier }}</b></div>
+                <i class="ddz-op">=</i>
+                <div class="ddz-metric accent"><span>本局分值</span><b>{{ ddz.stake }}</b></div>
+              </div>
+              <div class="ddz-tags">
+                <span class="ddz-pill" :class="{ fire: ddz.bombs > 0 }">炸弹 {{ ddz.bombs }}</span>
+                <span class="ddz-pill spring" v-if="ddz.spring">{{ ddz.result && ddz.result.winner_side === 'farmers' ? '反春' : '春天' }}</span>
+                <button
+                  v-if="ddz.mode === 'match'"
+                  type="button"
+                  class="quick-trigger"
+                  @click="openQuickPanel"
+                >快捷互动</button>
+                <button
+                  v-if="ddz.phase !== 'finished'"
+                  type="button"
+                  class="table-quit-btn"
+                  @click="surrender('ddz')"
+                >认输</button>
               </div>
             </div>
 
-            <div class="ddz-counter" aria-label="记牌器">
-              <span class="ddz-counter-title">记牌器</span>
+            <div v-if="visibleQuickFeed.length" class="quick-feed" role="status" aria-live="polite">
               <span
-                v-for="row in ddz.remaining"
-                :key="row.rank"
-                class="counter-chip"
-                :class="{ gone: row.left === 0, hot: row.left > 0 && row.left === row.total }"
+                v-for="msg in visibleQuickFeed"
+                :key="msg.key"
+                class="quick-bubble"
+                :class="[msg.kind, { mine: msg.own }]"
               >
-                <b>{{ row.rank }}</b><i>{{ row.left }}</i>
+                <b>{{ msg.own ? '你' : loreName(msg.name) }}</b>
+                <em>{{ msg.text }}</em>
               </span>
             </div>
 
-            <div class="felt ddz-felt">
+            <!-- 底牌与记牌器 -->
+            <div class="ddz-info">
+              <div class="ddz-bottom" :class="{ secret: ddz.bottom_hidden }">
+                <span class="ddz-info-label">底牌</span>
+                <div class="ddz-bottom-cards" v-if="!ddz.bottom_hidden">
+                  <i v-for="card in ddz.bottom" :key="card" class="mini-card" :class="{ red: ddzRed(card), joker: ddzJoker(card) }">
+                    <b>{{ ddzCorner(card) }}</b><small>{{ ddzSuit(card) }}</small>
+                  </i>
+                </div>
+                <div class="ddz-bottom-cards" v-else>
+                  <i class="mini-card back" v-for="n in 3" :key="n"></i>
+                  <span class="ddz-bottom-wait">等地主揭晓</span>
+                </div>
+              </div>
+              <div class="ddz-counter" aria-label="记牌器">
+                <div class="ddz-counter-head">
+                  <span class="ddz-counter-title">记牌器</span>
+                  <small>还没露面的牌还剩多少张</small>
+                </div>
+                <div class="ddz-counter-grid">
+                  <span
+                    v-for="row in ddz.remaining"
+                    :key="row.rank"
+                    class="counter-chip"
+                    :class="{ gone: row.left === 0, hot: row.left > 0 && row.left === row.total, warn: row.left === 1 }"
+                    :title="row.rank + ' 还剩 ' + row.left + ' 张'"
+                  >
+                    <b>{{ row.rank }}</b><i>{{ row.left }}</i>
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 牌桌 -->
+            <div class="felt ddz-felt" :class="{ boom: ddzBoom }">
               <div class="ddz-seats">
                 <article
-                  v-for="rival in ddz.others"
+                  v-for="rival in ddzRivalViews"
                   :key="rival.seat"
                   class="ddz-seat"
-                  :class="{
+                  :class="[rival.relation, {
                     live: rival.is_turn || rival.is_bid_turn,
-                    landlord: rival.is_landlord,
                     thinking: ddz.bot_thinking && (rival.is_turn || rival.is_bid_turn),
-                  }"
+                  }]"
                 >
-                  <header>
-                    <b>{{ loreName(rival.name) }}</b>
-                    <em>{{ rival.is_landlord ? '地主' : '农民' }}</em>
-                    <span class="ddz-where">{{ rival.side === 'right' ? '下家' : '上家' }}</span>
+                  <header class="ddz-seat-head">
+                    <span class="ddz-avatar" aria-hidden="true">{{ rival.avatar }}</span>
+                    <div class="ddz-seat-id">
+                      <div class="ddz-name-row">
+                        <b>{{ loreName(rival.name) }}</b>
+                        <em class="role-badge" :class="rival.relation">{{ rival.role }}</em>
+                        <span class="relation-tag" v-if="rival.relation === 'ally'">队友</span>
+                        <span class="relation-tag rival-tag" v-else-if="rival.relation === 'rival'">对手</span>
+                      </div>
+                      <span class="ddz-where">{{ rival.side === 'right' ? '下家' : '上家' }} · {{ rival.is_bot ? '电脑' : '玩家' }}</span>
+                    </div>
+                    <div class="ddz-seat-count"><span>手牌</span><b>{{ rival.hand_count }}</b></div>
                   </header>
-                  <p class="ddz-meta">
-                    手牌 {{ rival.hand_count }} 张
-                    <template v-if="rival.bid !== null"> · 叫 {{ rival.bid }} 分</template>
-                  </p>
-                  <div class="backs">
-                    <i v-for="n in Math.min(rival.hand_count, 8)" :key="n"></i>
-                    <span class="more" v-if="rival.hand_count > 8">+{{ rival.hand_count - 8 }}</span>
+                  <div class="ddz-seat-body">
+                    <div class="backs" v-if="rival.hand_count > 0">
+                      <i v-for="n in Math.min(rival.hand_count, 10)" :key="n"></i>
+                      <span class="more" v-if="rival.hand_count > 10">+{{ rival.hand_count - 10 }}</span>
+                    </div>
+                    <span class="ddz-empty-hand" v-else>牌已出完</span>
+                    <span class="ddz-bid-tag" v-if="rival.bid !== null" :class="{ pass: rival.bid === 0 }">
+                      {{ rival.bid ? '叫 ' + rival.bid + ' 分' : '不叫' }}
+                    </span>
                   </div>
-                  <div class="ddz-play" v-if="rival.last_play.length">
-                    <i v-for="card in rival.last_play" :key="card" class="chip" :class="{ red: ddzRed(card) }">{{ ddzRank(card) }}</i>
+                  <div class="ddz-seat-action" v-if="ddz.phase !== 'bidding'">
+                    <div class="ddz-play" v-if="rival.last_play.length && !rival.passed">
+                      <i v-for="card in rival.last_play" :key="card" class="ddz-chip" :class="{ red: ddzRed(card), joker: ddzJoker(card) }">
+                        <b>{{ ddzRank(card) }}</b><small v-if="!ddzJoker(card)">{{ ddzSuit(card) }}</small>
+                      </i>
+                    </div>
+                    <p class="ddz-pass" v-else-if="rival.passed"><span>不出</span></p>
+                    <p class="ddz-thinking" v-else-if="ddz.phase === 'playing' && ddz.bot_thinking && (rival.is_turn || rival.is_bid_turn)">
+                      <span class="thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span>思考中
+                    </p>
+                    <span class="ddz-idle" v-else-if="ddz.phase === 'playing'">等待出牌</span>
                   </div>
-                  <p class="ddz-pass" v-else-if="rival.passed">不出</p>
                 </article>
               </div>
 
               <div class="center ddz-center">
-                <p>{{ ddzCaption }}</p>
-                <div class="ddz-top" v-if="ddz.top">
-                  <em>要压的牌 · {{ ddz.top.label }}{{ ddz.top.by_you ? '（你出的）' : '' }}</em>
-                  <div class="chips">
-                    <i v-for="card in ddz.top.cards" :key="card" class="chip lg" :class="{ red: ddzRed(card) }">{{ ddzRank(card) }}</i>
+                <div class="ddz-turn" :class="{ mine: ddz.phase !== 'finished' && (ddz.you.is_turn || ddz.you.is_bid_turn), thinking: ddz.bot_thinking, done: ddz.phase === 'finished' }">
+                  <i class="pulse-dot" aria-hidden="true"></i>
+                  <span>{{ ddzCaption }}</span>
+                </div>
+
+                <div class="ddz-bid-board" v-if="ddz.phase === 'bidding'">
+                  <template v-if="ddz.bid_high"><span>当前最高 <b>{{ ddz.bid_high }}</b> 分</span></template>
+                  <template v-else><span>还没有人叫分</span></template>
+                  <small>叫到 3 分直接成为地主</small>
+                </div>
+
+                <div class="ddz-top" v-else-if="ddz.phase === 'playing' && ddz.top" :key="ddz.top.cards.join('-')">
+                  <p class="ddz-top-label">
+                    <span>{{ ddz.top.by_you ? '你刚刚出了' : '桌面上的牌' }}</span>
+                    <em>{{ ddz.top.label }}</em>
+                    <span v-if="ddz.top.by_you" class="ddz-top-note">等对手接招</span>
+                  </p>
+                  <div class="ddz-top-cards">
+                    <i v-for="card in ddz.top.cards" :key="card" class="ddz-chip lg" :class="{ red: ddzRed(card), joker: ddzJoker(card) }">
+                      <b>{{ ddzRank(card) }}</b><small v-if="!ddzJoker(card)">{{ ddzSuit(card) }}</small>
+                    </i>
                   </div>
                 </div>
-                <p class="ddz-free" v-else-if="ddz.phase === 'playing'">新一轮，这一手可以随便出</p>
+                <p class="ddz-free" v-else-if="ddz.phase === 'playing'">新一轮 · 先手可以出任意合法牌型</p>
+                <p class="ddz-free settled" v-else-if="ddz.phase === 'finished'">所有牌都已落定</p>
+              </div>
+
+              <div class="ddz-boom" v-if="ddzBoom" aria-hidden="true">
+                <b>{{ ddzBoomKind }}</b>
+                <span>倍数翻倍 ×2</span>
               </div>
             </div>
 
-            <div class="result" v-if="ddz.phase === 'finished'">
-              <p class="banner" :class="ddz.result.you_win ? 'win' : 'lose'">
-                {{ ddz.result.you_win ? '你赢了。' : '你输了。' }}{{ ddz.result.reason }}（{{ signed(ddz.result.score) }} 分）
-              </p>
+            <!-- 结算 -->
+            <div class="ddz-result" :class="ddz.result.you_win ? 'win' : 'lose'" v-if="ddz.phase === 'finished' && ddz.result">
+              <div class="ddz-result-main">
+                <div class="ddz-result-copy">
+                  <span class="ddz-result-kicker">{{ ddz.result.you_win ? 'VICTORY · 本局胜利' : 'DEFEAT · 本局惜败' }}</span>
+                  <h3>{{ ddz.result.you_win ? '你赢了！' : '惜败。' }}</h3>
+                  <p>{{ ddzResultReason }}</p>
+                </div>
+                <div class="ddz-result-score">
+                  <span>你的得分</span>
+                  <b>{{ signed(ddz.result.score) }}</b>
+                  <small>分</small>
+                </div>
+              </div>
+              <div class="ddz-result-formula">
+                <span>底分 <b>{{ ddz.result.base }}</b></span>
+                <i>×</i>
+                <span>倍数 <b>{{ ddz.result.multiplier }}</b></span>
+                <i>=</i>
+                <span>单份 <b>{{ ddz.stake }}</b> 分</span>
+                <em>{{ ddz.you.is_landlord ? '地主按两份结算' : '农民按一份结算' }}</em>
+                <span class="ddz-result-tag fire" v-if="ddz.bombs">炸弹 ×{{ ddz.bombs }}</span>
+                <span class="ddz-result-tag spring" v-if="ddz.spring">{{ ddz.result.winner_side === 'landlord' ? '春天' : '反春' }} ×2</span>
+              </div>
               <div class="result-actions">
-                <button type="button" class="solid" :disabled="rematchWaiting" @click="rematchDdz">再来一局</button>
-                <span v-if="rematchWaiting">{{ ddz.mode === 'match' ? '等其他人点头…' : '正在开新的一局…' }}</span>
+                <button type="button" class="ddz-btn primary" :disabled="rematchWaiting" @click="rematchDdz">
+                  {{ rematchWaiting ? '已点头，等待中…' : '再来一局' }}
+                </button>
+                <button type="button" class="ddz-btn ghost" @click="leaveDdz">选择其他模式</button>
+                <span class="ddz-result-wait" v-if="rematchWaiting">{{ ddz.mode === 'match' ? '等其他人点头，人齐了就开新局…' : '正在开新的一局…' }}</span>
               </div>
             </div>
 
-            <div class="ddz-controls" v-if="ddz.phase === 'bidding'">
-              <p class="turn live" v-if="ddz.you.is_bid_turn">轮到你叫分。叫得最高的人当地主，叫到的分就是底分。</p>
-              <p class="turn" v-else>等待别的旅人叫分…</p>
+            <!-- 叫分操作 -->
+            <div class="ddz-controls ddz-controls-bid" v-if="ddz.phase === 'bidding'">
+              <div class="ddz-controls-copy">
+                <span class="ddz-step">叫分阶段</span>
+                <p v-if="ddz.you.is_bid_turn">轮到你叫分。叫得最高的人当地主，叫到的分就是本局底分。</p>
+                <p v-else>{{ ddzCaption }}，稍等片刻。</p>
+              </div>
               <div class="ddz-buttons" v-if="ddz.you.is_bid_turn">
-                <button type="button" class="ghost" @click="ddzBid(0)">不叫</button>
+                <button type="button" class="ddz-btn ghost" @click="ddzBid(0)">不叫</button>
                 <button
                   v-for="n in 3"
                   :key="n"
                   type="button"
-                  class="solid"
+                  class="ddz-btn bid"
                   :disabled="n <= ddz.bid_high"
                   @click="ddzBid(n)"
-                >{{ n }} 分</button>
+                ><b>{{ n }}</b><span>分</span></button>
               </div>
             </div>
 
-            <div class="ddz-controls" v-else-if="ddz.phase === 'playing'">
-              <p class="turn live" v-if="ddz.you.is_turn">轮到你出牌。点手牌选牌，再点「出牌」。</p>
-              <p class="turn" v-else>等待别的旅人出牌。胜负由服务器判定。</p>
+            <!-- 出牌操作 -->
+            <div class="ddz-controls ddz-controls-play" v-else-if="ddz.phase === 'playing'">
+              <div class="ddz-controls-copy">
+                <span class="ddz-step">{{ ddz.you.is_turn ? (ddz.top ? '跟牌' : '先手') : '等待' }}</span>
+                <p v-if="ddz.you.is_turn && ddz.top">用更大的同型牌压过桌面上的 <b>{{ ddz.top.label }}</b>，或用炸弹、王炸。</p>
+                <p v-else-if="ddz.you.is_turn">这一轮由你先出，任意合法牌型都可以。</p>
+                <p v-else>{{ ddzCaption }}</p>
+                <div class="ddz-selection" v-if="ddzPreview" :class="ddzPreview.ok ? 'good' : 'bad'" role="status">
+                  <b>{{ ddzPreview.label }}</b>
+                  <span>{{ ddzPreview.detail }}</span>
+                  <small>已选 {{ ddzPreview.count }} 张</small>
+                </div>
+                <div class="ddz-selection hint" v-else-if="ddz.you.is_turn">
+                  <span>点手牌选牌，或点「提示」自动选一组；Enter 出牌。</span>
+                </div>
+              </div>
               <div class="ddz-buttons">
-                <button type="button" class="solid" :disabled="!ddz.you.is_turn || !ddzSelection.length" @click="ddzPlay">出牌</button>
-                <button type="button" class="ghost" :disabled="!ddz.you.is_turn || !ddz.top" @click="ddzPass">不出</button>
-                <button type="button" class="ghost" :disabled="!ddz.you.is_turn" @click="ddzHint">提示</button>
-                <button type="button" class="ghost" :disabled="!ddzSelection.length" @click="ddzClear">清空</button>
+                <button type="button" class="ddz-btn primary" :disabled="!ddz.you.is_turn || !ddzPreview || !ddzPreview.ok" @click="ddzPlay" title="快捷键 Enter">
+                  出牌 <kbd>Enter</kbd>
+                </button>
+                <button type="button" class="ddz-btn ghost" :disabled="!ddz.you.is_turn || !ddz.top" @click="ddzPass" title="快捷键 P">不出</button>
+                <button type="button" class="ddz-btn ghost" :disabled="!ddz.you.is_turn" @click="ddzHint" title="快捷键 H">提示</button>
+                <button type="button" class="ddz-btn quiet" :disabled="!ddzSelection.length" @click="ddzClear" title="快捷键 Esc">清空</button>
               </div>
             </div>
 
-            <p class="ddz-mine">
-              <b>{{ loreName(ddz.you.name) }}</b>
-              <em :class="{ landlord: ddz.you.is_landlord }">{{ ddz.you.is_landlord ? '地主' : '农民' }}</em>
-              <span>手牌 {{ ddz.you.hand_count }} 张</span>
-              <span v-if="ddz.you.bid !== null"> · 叫 {{ ddz.you.bid }} 分</span>
-            </p>
-            <div class="ddz-hand">
-              <button
-                v-for="card in ddzHand"
-                :key="card"
-                type="button"
-                class="card sm"
-                :class="{ red: ddzRed(card), on: ddzSelection.includes(card), joker: ddzJoker(card) }"
-                :disabled="!ddz.you.is_turn || ddz.phase !== 'playing'"
-                @click="ddzToggle(card)"
-              >
-                <span class="corner"><b>{{ ddzCorner(card) }}</b><i>{{ ddzSuit(card) }}</i></span>
-                <span class="pip" aria-hidden="true">{{ ddzSuit(card) }}</span>
-              </button>
+            <!-- 我的手牌 -->
+            <div class="ddz-self" :class="{ active: ddz.phase !== 'finished' && (ddz.you.is_turn || ddz.you.is_bid_turn) }">
+              <div class="ddz-self-head">
+                <div class="ddz-self-id">
+                  <span class="ddz-avatar me" aria-hidden="true">我</span>
+                  <b class="ddz-self-name">{{ loreName(ddz.you.name) }}</b>
+                  <em class="role-badge" :class="ddz.you.is_landlord ? 'landlord' : (ddz.bottom_hidden ? 'pending' : 'farmer')">{{ ddzSelfRole }}</em>
+                  <span class="ddz-you-mark">你</span>
+                </div>
+                <div class="ddz-self-meta">
+                  <span class="ddz-self-bid" v-if="ddz.you.bid !== null" :class="{ pass: ddz.you.bid === 0 }">{{ ddz.you.bid ? '叫 ' + ddz.you.bid + ' 分' : '不叫' }}</span>
+                  <span class="ddz-self-count">手牌 <b>{{ ddz.you.hand_count }}</b> 张</span>
+                </div>
+              </div>
+              <div class="ddz-hand" :class="{ waiting: !ddz.you.is_turn, dense: ddzHand.length >= 19 }" :style="ddzHandStyle">
+                <p class="ddz-hand-empty" v-if="!ddzHand.length">手牌已出完</p>
+                <button
+                  v-for="card in ddzHand"
+                  :key="card"
+                  type="button"
+                  class="card sm ddz-card"
+                  :class="{ red: ddzRed(card), on: ddzSelection.includes(card), joker: ddzJoker(card), 'from-bottom': ddzIsBottomCard(card) }"
+                  :disabled="!ddz.you.is_turn || ddz.phase !== 'playing'"
+                  :aria-pressed="ddzSelection.includes(card) ? 'true' : 'false'"
+                  :aria-label="ddzRank(card) + ' ' + ddzSuit(card) + (ddzIsBottomCard(card) ? '（底牌）' : '')"
+                  @click="ddzToggle(card)"
+                >
+                  <span class="corner"><b>{{ ddzCorner(card) }}</b><i>{{ ddzSuit(card) }}</i></span>
+                  <span class="pip" aria-hidden="true">{{ ddzSuit(card) }}</span>
+                  <span class="bottom-mark" v-if="ddzIsBottomCard(card)">底</span>
+                </button>
+              </div>
             </div>
           </div>
 
-          <aside class="log-card">
-            <h2>对局记录</h2>
-            <ol class="log">
-              <li v-for="(line, index) in ddz.log" :key="index">{{ loreLine(line) }}</li>
+          <aside class="log-card ddz-log-card">
+            <div class="ddz-log-head">
+              <div>
+                <p class="kicker">牌局动态</p>
+                <h2>对局记录</h2>
+              </div>
+              <span class="ddz-log-live">实时</span>
+            </div>
+            <ol class="log ddz-log" ref="ddzLog">
+              <li v-for="(line, index) in ddz.log" :key="index" :class="{ latest: index === ddz.log.length - 1, boom: /炸弹|王炸/.test(line) }">{{ loreLine(line) }}</li>
             </ol>
           </aside>
         </div>
-      </template>
-    </section>
+      </section>
 
-    <section v-else class="panel table-panel">
-      <div v-if="!game" class="empty-table">
-        <p class="kicker">空的圆台</p>
-        <h2>灰烬看守还在等你落座。</h2>
-        <p>点「开始游戏」进入人机圣约，或点「房间匹配」找另一位旅人。</p>
-      </div>
-      <template v-else>
+      <section v-else-if="friendRoom && friendRoom.game === 'ddz'" class="panel game-hub waiting-hub friend-wait-hub">
+        <div class="waiting-topline">
+          <button type="button" class="back-link" @click="leaveFriendRoom">← 离开好友房</button>
+          <span class="waiting-badge">斗地主 · 好友房</span>
+        </div>
+        <div class="waiting-stage">
+          <p class="kicker">好友房 · 房间号</p>
+          <div class="room-code-display" aria-label="房间号">
+            <span v-for="(ch, index) in friendRoom.code.split('')" :key="index" class="room-code-char">{{ ch }}</span>
+          </div>
+          <button type="button" class="ghost copy-room-btn" @click="copyRoomCode">复制房间号</button>
+          <h2>{{ friendRoom.members.length >= friendRoom.capacity ? '人齐了，正在发牌…' : '把房间号发给两位朋友。' }}</h2>
+          <p class="waiting-copy">朋友从大厅进入「斗地主」，点「好友房」并输入这个号码，就能坐进这张桌子。三人到齐后自动开局。</p>
+          <div class="waiting-seats friend-seats" aria-label="好友房成员">
+            <template v-for="(seat, index) in roomSeatList" :key="index">
+              <i v-if="index > 0" class="wait-link" aria-hidden="true"></i>
+              <span class="wait-seat" :class="{ filled: !!seat }">
+                <b>{{ seat ? (seat.id === user.id ? avatarLetter : loreName(seat.nickname).slice(0, 1)) : '?' }}</b>
+                <small>{{ seat ? (seat.id === user.id ? '你' : loreName(seat.nickname)) : '等待朋友' }}</small>
+              </span>
+            </template>
+          </div>
+          <p v-if="friendRoom.members.length < friendRoom.capacity" class="friend-waiting-line">已入席 {{ friendRoom.members.length }} / {{ friendRoom.capacity }} · 还差 {{ friendRoom.capacity - friendRoom.members.length }} 位朋友</p>
+        </div>
+      </section>
+
+      <section v-else-if="waiting && waitGame === 'ddz'" class="panel game-hub waiting-hub">
+        <div class="waiting-topline">
+          <button type="button" class="back-link" @click="cancelMatch">← 取消匹配</button>
+          <span class="waiting-badge">斗地主 · 三人房间</span>
+        </div>
+        <div class="waiting-stage">
+          <div class="waiting-seats" aria-hidden="true">
+            <span class="wait-seat filled"><b>{{ avatarLetter }}</b><small>你</small></span>
+            <i class="wait-link"></i>
+            <span class="wait-seat"><b>?</b><small>旅人</small></span>
+            <i class="wait-link"></i>
+            <span class="wait-seat"><b>?</b><small>旅人</small></span>
+          </div>
+          <p class="kicker">房间匹配</p>
+          <h2>三缺一，等旅人入席。</h2>
+          <p class="waiting-copy">{{ waitingText || waitText }}</p>
+          <button type="button" class="ghost waiting-cancel" @click="cancelMatch">取消等待</button>
+        </div>
+      </section>
+
+      <section v-else class="panel game-hub">
+        <div class="game-hub-head">
+          <button type="button" class="back-link" @click="openPanel('lobby')">← 返回大厅</button>
+          <div class="game-hub-title">
+            <p class="kicker">三人牌桌 · 叫分定地主</p>
+            <h2>斗地主</h2>
+            <p>叫分抢地主，三位旅人一桌，先出完手牌的一方获胜。</p>
+          </div>
+          <button type="button" class="rule-link" @click="openRules('ddz')">规则说明 <span aria-hidden="true">↗</span></button>
+        </div>
+        <div class="mode-grid">
+          <button
+            type="button"
+            class="mode-card mode-solo"
+            :class="{ loading: starting === 'ddz_solo' }"
+            :disabled="!!starting"
+            @click="startDdzSolo"
+          >
+            <span class="mode-icon" aria-hidden="true">人</span>
+            <span class="mode-eyebrow">单人 · 立即开局</span>
+            <strong>人机对局</strong>
+            <span class="mode-desc">和两位灰烬看守打一局，熟悉叫分和牌型节奏。</span>
+            <span class="mode-action">{{ starting === 'ddz_solo' ? '正在准备牌桌…' : '与两位看守对局' }} <i aria-hidden="true">→</i></span>
+          </button>
+          <button
+            type="button"
+            class="mode-card mode-match"
+            :class="{ loading: starting === 'ddz_match' }"
+            :disabled="!!starting"
+            @click="startDdzMatch"
+          >
+            <span class="mode-icon" aria-hidden="true">房</span>
+            <span class="mode-eyebrow">三人 · 在线匹配</span>
+            <strong>房间匹配</strong>
+            <span class="mode-desc">等待三位在线旅人凑齐一桌，人齐后自动发牌。</span>
+            <span class="mode-action">{{ starting === 'ddz_match' ? '正在加入匹配…' : '加入三人房间' }} <i aria-hidden="true">→</i></span>
+          </button>
+          <button
+            type="button"
+            class="mode-card mode-friend"
+            :disabled="!!starting"
+            @click="openFriendModal"
+          >
+            <span class="mode-icon" aria-hidden="true">友</span>
+            <span class="mode-eyebrow">熟人 · 房间号</span>
+            <strong>好友房</strong>
+            <span class="mode-desc">创建一个三人房，或输入朋友的房间号，人齐直接开局。</span>
+            <span class="mode-action">创建或加入好友房 <i aria-hidden="true">→</i></span>
+          </button>
+        </div>
+        <p class="game-hub-tip">拿不准牌型？先看规则。想约熟人，就创建好友房或输入对方的房间号。</p>
+      </section>
+    </template>
+
+    <template v-else-if="panel === 'poker'">
+      <section v-if="game" class="panel table-panel">
         <div class="table-layout">
           <div>
+            <div class="table-toolbar">
+              <p class="table-toolbar-meta">抽牌比点 <span>· {{ game.mode === 'solo' ? '人机对局' : '房间匹配' }}</span></p>
+              <div class="table-toolbar-actions">
+                <button
+                  v-if="game.mode === 'match'"
+                  type="button"
+                  class="quick-trigger"
+                  @click="openQuickPanel"
+                >快捷互动</button>
+                <button
+                  v-if="game.status === 'playing'"
+                  type="button"
+                  class="table-quit-btn"
+                  @click="surrender('poker')"
+                >投降</button>
+              </div>
+            </div>
+            <div v-if="visibleQuickFeed.length" class="quick-feed" role="status" aria-live="polite">
+              <span
+                v-for="msg in visibleQuickFeed"
+                :key="msg.key"
+                class="quick-bubble"
+                :class="[msg.kind, { mine: msg.own }]"
+              >
+                <b>{{ msg.own ? '你' : loreName(msg.name) }}</b>
+                <em>{{ msg.text }}</em>
+              </span>
+            </div>
             <div class="scorebar">
               <div class="seat-meta">
                 <b>{{ loreName(game.opponent.name) }}</b>
                 <span class="pips" :aria-label="game.opponent.score + ' 分'">
                   <i v-for="n in game.target_score" :key="'o' + n" :class="{ fill: n <= game.opponent.score }"></i>
                 </span>
-                <span>手牌 {{ game.opponent.hand_count }} · 牌组 {{ game.opponent.deck_left }}</span>
+                <span>手牌 {{ game.opponent.hand_count }} · 牌库 {{ game.opponent.deck_left }}</span>
               </div>
               <div class="target">
                 {{ game.mode === 'solo' ? '单机' : '匹配' }} · 第 {{ game.round_no }} 回合 · 先到 {{ game.target_score }} 分
@@ -354,7 +794,7 @@
                 <span class="pips" :aria-label="game.you.score + ' 分'">
                   <i v-for="n in game.target_score" :key="'y' + n" :class="{ fill: n <= game.you.score }"></i>
                 </span>
-                <span>手牌 {{ game.you.hand.length }} · 牌组 {{ game.you.deck_left }}</span>
+                <span>手牌 {{ game.you.hand.length }} · 牌库 {{ game.you.deck_left }}</span>
               </div>
             </div>
 
@@ -394,6 +834,7 @@
               </p>
               <div class="result-actions">
                 <button type="button" class="solid" :disabled="rematchWaiting" @click="rematchPoker">再来一局</button>
+                <button type="button" class="ghost" @click="leavePoker">选择其他模式</button>
                 <span v-if="rematchWaiting">等人点头…</span>
               </div>
             </div>
@@ -414,7 +855,7 @@
                 <span class="pip" aria-hidden="true">{{ suitSymbol(card[0]) }}</span>
               </button>
             </div>
-            <button type="button" class="solid" :disabled="!canDraw" @click="drawCard">从自己的牌组抓一张</button>
+            <button type="button" class="solid" :disabled="!canDraw" @click="drawCard">从牌库抓一张</button>
           </div>
           <aside class="log-card">
             <h2>对局记录</h2>
@@ -423,11 +864,347 @@
             </ol>
           </aside>
         </div>
-      </template>
-    </section>
+      </section>
+
+      <section v-else-if="friendRoom && friendRoom.game === 'poker'" class="panel game-hub waiting-hub friend-wait-hub">
+        <div class="waiting-topline">
+          <button type="button" class="back-link" @click="leaveFriendRoom">← 离开好友房</button>
+          <span class="waiting-badge">抽牌比点 · 好友房</span>
+        </div>
+        <div class="waiting-stage">
+          <p class="kicker">好友房 · 房间号</p>
+          <div class="room-code-display" aria-label="房间号">
+            <span v-for="(ch, index) in friendRoom.code.split('')" :key="index" class="room-code-char">{{ ch }}</span>
+          </div>
+          <button type="button" class="ghost copy-room-btn" @click="copyRoomCode">复制房间号</button>
+          <h2>{{ friendRoom.members.length >= friendRoom.capacity ? '人齐了，正在发牌…' : '把房间号发给一位朋友。' }}</h2>
+          <p class="waiting-copy">朋友从大厅进入「抽牌比点」，点「好友房」并输入这个号码，就能坐进这张桌子。两人到齐后自动开局。</p>
+          <div class="waiting-seats friend-seats" aria-label="好友房成员">
+            <template v-for="(seat, index) in roomSeatList" :key="index">
+              <i v-if="index > 0" class="wait-link" aria-hidden="true"></i>
+              <span class="wait-seat" :class="{ filled: !!seat }">
+                <b>{{ seat ? (seat.id === user.id ? avatarLetter : loreName(seat.nickname).slice(0, 1)) : '?' }}</b>
+                <small>{{ seat ? (seat.id === user.id ? '你' : loreName(seat.nickname)) : '等待朋友' }}</small>
+              </span>
+            </template>
+          </div>
+          <p v-if="friendRoom.members.length < friendRoom.capacity" class="friend-waiting-line">已入席 {{ friendRoom.members.length }} / {{ friendRoom.capacity }} · 还差 {{ friendRoom.capacity - friendRoom.members.length }} 位朋友</p>
+        </div>
+      </section>
+
+      <section v-else-if="waiting && waitGame === 'poker'" class="panel game-hub waiting-hub">
+        <div class="waiting-topline">
+          <button type="button" class="back-link" @click="cancelMatch">← 取消匹配</button>
+          <span class="waiting-badge">抽牌比点 · 双人房间</span>
+        </div>
+        <div class="waiting-stage">
+          <div class="waiting-seats" aria-hidden="true">
+            <span class="wait-seat filled"><b>{{ avatarLetter }}</b><small>你</small></span>
+            <i class="wait-link"></i>
+            <span class="wait-seat"><b>?</b><small>旅人</small></span>
+          </div>
+          <p class="kicker">房间匹配</p>
+          <h2>正在等另一位旅人。</h2>
+          <p class="waiting-copy">{{ waitingText || waitText }}</p>
+          <button type="button" class="ghost waiting-cancel" @click="cancelMatch">取消等待</button>
+        </div>
+      </section>
+
+      <section v-else class="panel game-hub">
+        <div class="game-hub-head">
+          <button type="button" class="back-link" @click="openPanel('lobby')">← 返回大厅</button>
+          <div class="game-hub-title">
+            <p class="kicker">双人牌桌 · 先得三分</p>
+            <h2>抽牌比点</h2>
+            <p>双方轮流出牌比点，先拿到三分的人赢下这一局。</p>
+          </div>
+          <button type="button" class="rule-link" @click="openRules('poker')">规则说明 <span aria-hidden="true">↗</span></button>
+        </div>
+        <div class="mode-grid">
+          <button
+            type="button"
+            class="mode-card mode-solo"
+            :class="{ loading: starting === 'poker_solo' }"
+            :disabled="!!starting"
+            @click="startSolo"
+          >
+            <span class="mode-icon" aria-hidden="true">人</span>
+            <span class="mode-eyebrow">单人 · 立即开局</span>
+            <strong>人机对局</strong>
+            <span class="mode-desc">和灰烬看守对坐，先熟悉发牌、抓牌和比点的节奏。</span>
+            <span class="mode-action">{{ starting === 'poker_solo' ? '正在准备牌桌…' : '与灰烬看守对局' }} <i aria-hidden="true">→</i></span>
+          </button>
+          <button
+            type="button"
+            class="mode-card mode-match"
+            :class="{ loading: starting === 'poker_match' }"
+            :disabled="!!starting"
+            @click="startMatch"
+          >
+            <span class="mode-icon" aria-hidden="true">房</span>
+            <span class="mode-eyebrow">双人 · 在线匹配</span>
+            <strong>房间匹配</strong>
+            <span class="mode-desc">等另一位在线旅人入席，两人到齐后自动开局。</span>
+            <span class="mode-action">{{ starting === 'poker_match' ? '正在加入匹配…' : '加入双人房间' }} <i aria-hidden="true">→</i></span>
+          </button>
+          <button
+            type="button"
+            class="mode-card mode-friend"
+            :disabled="!!starting"
+            @click="openFriendModal"
+          >
+            <span class="mode-icon" aria-hidden="true">友</span>
+            <span class="mode-eyebrow">熟人 · 房间号</span>
+            <strong>好友房</strong>
+            <span class="mode-desc">创建一个双人房，或输入朋友的房间号，两人到齐直接开局。</span>
+            <span class="mode-action">创建或加入好友房 <i aria-hidden="true">→</i></span>
+          </button>
+        </div>
+        <p class="game-hub-tip">人机对局适合熟悉节奏；随机匹配遇到新对手，好友房可以直接约熟人。</p>
+      </section>
+    </template>
+
+    <div
+      v-if="rulesOpen"
+      class="rules-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="rules-dialog-title"
+      @click.self="closeRules"
+    >
+      <section class="rules-dialog">
+        <header class="rules-dialog-head">
+          <div>
+            <p class="kicker">誓约条文</p>
+            <h2 id="rules-dialog-title">{{ rules.title || (rulesGame === 'ddz' ? '斗地主' : '抽牌比点') }} · 规则</h2>
+          </div>
+          <button type="button" class="rules-close" aria-label="关闭规则说明" @click="closeRules">×</button>
+        </header>
+        <div class="switch rules-switch">
+          <button type="button" :class="{ on: rulesGame === 'poker' }" @click="showRules('poker')">抽牌比点</button>
+          <button type="button" :class="{ on: rulesGame === 'ddz' }" @click="showRules('ddz')">斗地主</button>
+        </div>
+        <div class="rules-dialog-body">
+          <p v-if="rulesLoading" class="rules-loading">正在展开誓约条文…</p>
+          <template v-else>
+            <template v-if="rulesGame === 'poker'">
+              <p>四家花色只是旧日的名字。比大小时花色不作数，先得到三分的人离开牌桌。</p>
+              <ul class="houses houses-inline">
+                <li><b>♠</b>黑棘</li>
+                <li><b class="hot">♥</b>赤焰</li>
+                <li><b class="hot">♦</b>星晶</li>
+                <li><b>♣</b>森誓</li>
+              </ul>
+            </template>
+            <p v-else>一副 54 张，三个人打。地主一个人一方，另外两个农民一方。</p>
+            <ol class="rules">
+              <li v-for="(line, index) in rules.lines" :key="index">{{ line }}</li>
+            </ol>
+          </template>
+        </div>
+      </section>
+    </div>
+
+    <div
+      v-if="friendModalOpen"
+      class="friend-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="friend-title"
+      @click.self="closeFriendModal"
+    >
+      <section class="friend-dialog">
+        <header class="friend-dialog-head">
+          <div>
+            <p class="kicker">{{ panel === 'ddz' ? '斗地主 · 三人好友房' : '抽牌比点 · 双人好友房' }}</p>
+            <h2 id="friend-title">好友房</h2>
+          </div>
+          <button type="button" class="friend-close" aria-label="关闭好友房" :disabled="friendBusy" @click="closeFriendModal">×</button>
+        </header>
+        <p class="friend-lead">创建一个房间，把房间号发给朋友；或者输入朋友发来的房间号。人齐之后自动发牌。</p>
+        <div class="friend-options-grid">
+          <section class="friend-block friend-create-block">
+            <p class="friend-block-label">我来开局</p>
+            <h3>创建好友房</h3>
+            <p>系统会生成一个 6 位房间号。朋友打开同一个游戏，输入这个号码就能入席。</p>
+            <button
+              type="button"
+              class="solid friend-submit"
+              :disabled="friendBusy"
+              @click="createFriendRoom"
+            >{{ friendBusy && friendAction === 'create' ? '正在创建…' : '创建' + (panel === 'ddz' ? '三人' : '双人') + '好友房' }}</button>
+          </section>
+          <section class="friend-block friend-join-block">
+            <p class="friend-block-label">加入朋友的桌子</p>
+            <h3>输入房间号</h3>
+            <form class="friend-join-form" @submit.prevent="joinFriendRoom">
+              <label for="friend-code">6 位房间号</label>
+              <input
+                id="friend-code"
+                ref="roomCodeInput"
+                v-model.trim="roomCodeInput"
+                type="text"
+                maxlength="6"
+                autocomplete="off"
+                autocapitalize="characters"
+                spellcheck="false"
+                placeholder="例如 A7K9QW"
+                :disabled="friendBusy"
+              >
+              <button type="submit" class="solid friend-submit" :disabled="friendBusy">{{ friendBusy && friendAction === 'join' ? '正在加入…' : '加入好友房' }}</button>
+            </form>
+          </section>
+        </div>
+        <p v-if="friendRoomError" class="friend-error" role="alert" aria-live="assertive">{{ friendRoomError }}</p>
+        <p class="friend-footnote">房间号不区分大小写，只在等待期间有效；人齐自动开局。对局中仍可用快捷互动。</p>
+      </section>
+    </div>
+
+    <div
+      v-if="quickPanelOpen"
+      class="quick-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="quick-title"
+      @click.self="closeQuickPanel"
+    >
+      <section class="quick-dialog">
+        <header class="quick-dialog-head">
+          <div>
+            <p class="kicker">{{ panel === 'ddz' ? '斗地主 · 房间互动' : '抽牌比点 · 房间互动' }}</p>
+            <h2 id="quick-title">快捷互动</h2>
+          </div>
+          <button type="button" class="quick-close" aria-label="关闭快捷互动" @click="closeQuickPanel">×</button>
+        </header>
+        <p class="quick-tip">房间对局里只能发送下面这些固定短语和表情，不能自由输入文字。</p>
+        <div class="quick-group">
+          <p class="quick-group-label">短语</p>
+          <div class="quick-options quick-phrases">
+            <button
+              v-for="item in quickPhrases"
+              :key="item.id"
+              type="button"
+              class="quick-option"
+              @click="sendQuickMessage(item.id)"
+            >{{ item.text }}</button>
+          </div>
+        </div>
+        <div class="quick-group">
+          <p class="quick-group-label">表情</p>
+          <div class="quick-options quick-emojis">
+            <button
+              v-for="item in quickReactions"
+              :key="item.id"
+              type="button"
+              class="quick-option emoji"
+              :aria-label="item.label"
+              :title="item.label"
+              @click="sendQuickMessage(item.id)"
+            >{{ item.text }}</button>
+          </div>
+        </div>
+        <p class="quick-footnote">消息会立刻出现在所有玩家的牌桌上，约 6 秒后淡出。</p>
+      </section>
+    </div>
+    </template>
+
+    <div v-if="authReady" class="sound-dock">
+      <section v-if="soundPanelOpen" id="sound-panel" class="sound-panel" role="dialog" aria-label="声音设置">
+        <header class="sound-panel-head">
+          <div>
+            <p class="kicker">声音设置</p>
+            <h2>大厅的声音</h2>
+          </div>
+          <button type="button" class="sound-close" aria-label="关闭声音设置" @click="soundPanelOpen = false">×</button>
+        </header>
+
+        <div class="sound-row">
+          <div class="sound-row-head">
+            <span class="sound-name">
+              <b>背景音乐</b>
+              <small>{{ audioSettings.bgm ? '灰烬大厅 · 循环播放' : '已关闭' }}</small>
+            </span>
+            <button
+              type="button"
+              class="sound-switch"
+              role="switch"
+              :aria-checked="audioSettings.bgm ? 'true' : 'false'"
+              :class="{ on: audioSettings.bgm }"
+              :aria-label="'背景音乐' + (audioSettings.bgm ? '已开启' : '已关闭')"
+              @click="toggleBgm"
+            ><i></i></button>
+          </div>
+          <input
+            class="sound-slider"
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            :value="Math.round(audioSettings.bgmVolume * 100)"
+            :disabled="!audioSettings.bgm"
+            aria-label="背景音乐音量"
+            @input="setBgmVolume"
+          >
+        </div>
+
+        <div class="sound-row">
+          <div class="sound-row-head">
+            <span class="sound-name">
+              <b>牌桌音效</b>
+              <small>{{ audioSettings.sfx ? '发牌、出牌、炸弹与胜负' : '已关闭' }}</small>
+            </span>
+            <span class="sound-row-tools">
+              <button type="button" class="sound-preview" :disabled="!audioSettings.sfx" @click="playSfx('card_play')">试听</button>
+              <button
+                type="button"
+                class="sound-switch"
+                role="switch"
+                :aria-checked="audioSettings.sfx ? 'true' : 'false'"
+                :class="{ on: audioSettings.sfx }"
+                :aria-label="'牌桌音效' + (audioSettings.sfx ? '已开启' : '已关闭')"
+                @click="toggleSfx"
+              ><i></i></button>
+            </span>
+          </div>
+          <input
+            class="sound-slider"
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            :value="Math.round(audioSettings.sfxVolume * 100)"
+            :disabled="!audioSettings.sfx"
+            aria-label="牌桌音效音量"
+            @input="setSfxVolume"
+          >
+        </div>
+
+        <p class="sound-footnote">首次点击页面后开始出声；设置会自动保存在本机浏览器。</p>
+      </section>
+
+      <button
+        type="button"
+        class="sound-fab"
+        :class="{ silent: !audioSettings.bgm && !audioSettings.sfx, open: soundPanelOpen }"
+        :aria-label="soundButtonLabel"
+        :aria-expanded="soundPanelOpen ? 'true' : 'false'"
+        aria-controls="sound-panel"
+        :title="soundButtonLabel"
+        @click="toggleSoundPanel"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 9.5v5h3.5L12 18V6L7.5 9.5H4Z"></path>
+          <path v-if="audioSettings.bgm || audioSettings.sfx" d="M15.5 9a4.2 4.2 0 0 1 0 6"></path>
+          <path v-if="audioSettings.bgm || audioSettings.sfx" d="M18 6.5a7.7 7.7 0 0 1 0 11"></path>
+          <path v-if="!audioSettings.bgm && !audioSettings.sfx" d="m15.5 9.5 5 5m0-5-5 5"></path>
+        </svg>
+      </button>
+    </div>
   </div>
 
   <script src="/vendor/vue.global.prod.js"></script>
+  <script src="/ddz-rules.js"></script>
+  <script src="/audio.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

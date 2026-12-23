@@ -3,3 +3,5 @@ __pycache__/
 .venv/
 backend/pokerhub.db
 .playwright-mcp/
+.idea/
+.openidea/
