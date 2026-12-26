@@ -5,3 +5,7 @@ backend/pokerhub.db
 .playwright-mcp/
 .idea/
 .openidea/
+
+# Temporary report build files and Office lock files
+docs/report_work/
+~$*

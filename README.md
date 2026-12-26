@@ -1,4 +1,6 @@
-# PokerHub 初级 Demo
+# PokerHub · 灰烬圣约
+
+PokerHub 是一个带原创暗黑奇幻美术的牌局应用。当前默认前端是 **PySide6 原生桌面客户端**，后端仍是 FastAPI + WebSocket；原来的 Vue 浏览器前端保留为可选的 `--web` 模式。两种前端连接同一个后端、共用同一套规则。
 
 两个玩法：
 
@@ -7,13 +9,21 @@
 
 首次使用先注册账号。只有登录后才能进入牌局大厅：和机器人打两种玩法、随机匹配或输入房间号约朋友、在房间里发快捷短语和表情、查看历史。未登录时只显示登录/注册页，后端功能接口也会拒绝未登录请求。
 
-胜负只由服务器计算。网页只负责按钮和展示。
+胜负只由服务器计算，桌面客户端只负责按钮、绘制与展示。客户端自带原创背景音乐与牌桌音效，声音可独立开关和调节音量。
 
-页面自带原创背景音乐与牌桌音效，声音可独立开关和调节音量。
+## 界面预览
+
+| 登录 | 牌局大厅 |
+| --- | --- |
+| ![登录页](docs/gui/auth.jpg) | ![牌局大厅](docs/gui/lobby.jpg) |
+| 抽牌比点 | 斗地主 |
+| ![抽牌比点牌桌](docs/gui/poker-table.jpg) | ![斗地主牌桌](docs/gui/ddz-table.jpg) |
+| 抽牌比点玩法页 | 斗地主玩法页 |
+| ![抽牌比点玩法页](docs/gui/hub-poker.jpg) | ![斗地主玩法页](docs/gui/hub-ddz.jpg) |
 
 ## 依赖
 
-Python 3.11 及以上。
+Python 3.11 及以上，以及可用的桌面图形会话。PySide6 包含原生窗口、WebSocket、多媒体和绘制模块。
 
 ```bash
 pip install -r requirements.txt
@@ -21,12 +31,13 @@ pip install -r requirements.txt
 
 | 包 | 用途 |
 | --- | --- |
-| fastapi | 网页和接口 |
-| uvicorn | 启动服务 |
-| websockets | 浏览器对战连接，不能省略 |
+| PySide6 | 桌面窗口、原生自绘牌桌、WebSocket 连接、音频播放 |
+| fastapi | 后端接口和可选的浏览器静态页面 |
+| uvicorn | 内置 HTTP / WebSocket 服务 |
+| websockets | Uvicorn 的 WebSocket 协议支持，不能省略 |
 | sqlalchemy | 用户和历史 |
 | pydantic | 检查请求数据 |
-| httpx | 只在运行自检时用到 |
+| httpx | 接口自检和兼容测试 |
 
 ## 一键启动
 
@@ -34,33 +45,47 @@ pip install -r requirements.txt
 python backend/start.py
 ```
 
-脚本只启动一个 FastAPI 服务，由它同时提供接口、WebSocket 和前端静态页面，不需要另起前端服务。服务就绪后会自动打开浏览器 http://127.0.0.1:8000 ；先注册或登录，再进入大厅。
+默认会打开 **PySide6 原生桌面窗口**，同时在后台启动同一个 FastAPI/WebSocket 后端（自动选择一个空闲的本地端口，不打开浏览器）。关闭窗口时，后台服务一起停止；首次使用在登录页注册即可。
+
+也可以直接运行桌面入口；它同样会自动带上后端：
+
+```bash
+python -m gui.app
+```
 
 如果使用项目里的虚拟环境，把 `python` 换成 `.venv\Scripts\python.exe` 即可（或先激活虚拟环境）。常用参数：
 
 ```bash
-python backend/start.py --no-browser   # 只启动服务，不自动打开浏览器
-python backend/start.py --port 8001    # 8000 被占用时换一个端口
-python backend/start.py --reload       # 开发时改后端代码自动重启
+python backend/start.py --port 8001                        # 使用固定端口
+python backend/start.py --server http://127.0.0.1:8000     # 连接已经运行的 PokerHub 后端
+python backend/start.py --web                              # 原来的浏览器页面（默认 8000 端口）
+python backend/start.py --web --no-browser                 # 只启动浏览器版服务
+python backend/start.py --web --reload                     # 浏览器版 + 后端热重载
 ```
 
-端口被占用时脚本会在启动前给出提示，按 `Ctrl+C` 停止服务。`python -m backend.main` 仍可直接启动后端，但不会自动打开浏览器。
+需要手动启动后端给多个客户端或 `--server` 使用时：
+
+```bash
+python -m backend.main               # 独立运行 FastAPI（默认 127.0.0.1:8000）
+python backend/start.py --server http://127.0.0.1:8000
+```
 
 自检（可选）：
 
 ```bash
-python -m backend.demo       # 比点规则引擎
-python -m backend.smoke      # 比点接口和 WebSocket
-python -m backend.ddz_demo   # 斗地主规则引擎
-python -m backend.ddz_smoke  # 斗地主接口、WebSocket 和三人匹配
-python -m backend.rooms_smoke # 好友房、房间号、快捷互动与离开清理
+python -m backend.gui_smoke    # 桌面 GUI 全流程自检（会短暂打开窗口，使用临时数据库）
+python -m backend.demo         # 比点规则引擎
+python -m backend.smoke        # 比点接口和 WebSocket
+python -m backend.ddz_demo     # 斗地主规则引擎
+python -m backend.ddz_smoke    # 斗地主接口、WebSocket 和三人匹配
+python -m backend.rooms_smoke  # 好友房、房间号、快捷互动与离开清理
 ```
 
 ## 登录与访问控制
 
-- 打开页面时先校验本地保存的登录令牌；校验通过之前不显示任何功能页面。未登录、令牌失效或主动退出后，页面只显示登录/注册页。
+- 打开客户端时先校验本机保存的登录令牌；校验通过之前只显示启动画面。未登录、令牌失效或主动退出后，只显示登录/注册页。
 - 登录页支持登录/注册切换、确认密码、显示/隐藏密码、逐项校验和回车提交。用户名规则为 3–16 位字母、数字或下划线，密码为 4–32 个字符，前后端规则一致。
-- 登录/注册成功后令牌保存在浏览器 `localStorage`，刷新页面会恢复登录；退出登录会轮换服务端令牌、关闭 WebSocket 并清空本地登录态。
+- 桌面客户端的登录令牌保存在本机 `QSettings`，不保存密码；下次启动自动恢复登录。退出登录会轮换服务端令牌、关闭 WebSocket 并清空本地登录态。`--web` 浏览器版仍使用 `localStorage`。
 - 后端只公开 `GET /api/health`、`POST /api/register`、`POST /api/login`、静态页面和静态资源；规则、战绩、资料和所有对局接口都要登录。`/ws` 连接后必须先发送 `{"type":"hello","token":"..."}`，否则拿不到牌局信息，也做不了出牌等动作。
 - 原来免登录的 `/api/test/*` 接口已经移除。对局统一走登录后的 WebSocket，人机局和匹配局都会记入历史。
 
@@ -79,11 +104,12 @@ python -m backend.rooms_smoke # 好友房、房间号、快捷互动与离开清
 
 登录后会先进入**牌局大厅**。顶部一级导航只保留五个入口：大厅、抽牌比点、斗地主、历史记录、个人中心。
 
-- 点「抽牌比点」或「斗地主」后，先进入玩法页，再在三张模式卡里选**人机对局**、**房间匹配**或**好友房**；选好模式后才进入牌桌或等待页。好友房会先弹出创建/输入房间号的窗口。
-- 玩法页右上角的「规则说明」会用弹层展示规则，按 `Esc` 或点右上角关闭；切换弹层里的玩法标签可以查看另一种玩法。
+- 点「抽牌比点」或「斗地主」后，先进入玩法页，在三个模式入口里选**人机对局**、**房间匹配**或**好友房**；选好模式后才进入牌桌或等待页。好友房会先弹出创建/输入房间号的窗口。
+- 玩法页右上角的「规则说明」会用弹窗展示规则，按 `Esc` 或点右上角关闭；切换弹窗里的玩法标签可以查看另一种玩法。
 - 对局中的「认输 / 投降」放在牌桌内部；人机或房间对局结束后，可以直接「再来一局」，或点「选择其他模式」回到玩法页。
 - 对局还在进行或正在匹配时离开到其他页面，顶部会出现「返回牌桌」提示条，点击即可回到当前对局或等待页。
-- 大厅里的快捷入口可以直达历史记录和个人中心；移动端会把导航、模式卡和等待页重新排布。
+- 大厅里的快捷入口可以直达历史记录和个人中心。桌面窗口初始大小按屏幕可用空间适配（最大 1380×880），最小 1100×680；较矮的页面可以滚动查看。`--web` 版本仍保留移动端响应式布局。
+- 斗地主牌桌支持键盘操作：选中手牌后按 `H` 提示（连续按可换一种）、`Enter` 出牌、`P` 不出、`Esc` 清空选牌；`Space` 可切换当前聚焦的手牌。鼠标/触控板和纯按钮操作同样完整可用。
 
 ## 好友房与快捷互动
 
@@ -105,10 +131,10 @@ python -m backend.rooms_smoke # 好友房、房间号、快捷互动与离开清
 
 ## 声音与音乐
 
-- 右下角的声音按钮可以打开声音面板：**背景音乐**和**牌桌音效**各有独立开关和音量滑杆，点「试听」可以先听一下出牌声。
+- 右下角的音符按钮可以打开声音面板：**背景音乐**和**牌桌音效**各有独立开关和音量滑杆，点「试听」可以先听一下出牌声。
 - 背景音乐是一段 48 秒循环的原创暗黑奇幻大厅音乐；音效覆盖界面点击、选牌、发牌、抓牌、出牌、叫分、不出、轮到你、得分、炸弹 / 王炸、胜利和惜败。
-- 遵守浏览器的自动播放策略：页面加载时不会突然出声，**第一次点击、触摸或按键后**才开始播放背景音乐（前提是音乐开关开启）。切到别的标签页时音乐自动暂停，切回来继续。
-- 声音设置保存在浏览器 `localStorage` 中，刷新或下次打开仍然生效；所有重要信息都有文字和视觉反馈，声音不是唯一的提示。
+- 桌面客户端登录后开始播放背景音乐（前提是音乐开关开启）；`--web` 浏览器版仍遵守首次点击后才开始播放的自动播放策略。
+- 声音设置保存在本机 `QSettings` 中，下次打开仍然生效；所有重要信息都有文字和视觉反馈，声音不是唯一的提示。
 - 音频文件由 `scripts/generate_audio.py` 生成，是原创合成 WAV，不需要联网下载。重新生成：
 
   ```bash
@@ -137,14 +163,14 @@ python -m backend.rooms_smoke # 好友房、房间号、快捷互动与离开清
 
 玩家一出完牌，两个机器人不会立刻跟着出完，否则牌桌上什么都看不清。规矩是这样：
 
-- 每次只走一个机器人，走完停一下（叫分停 0.7 秒，出牌停 1.1 秒），网页上能看到它"正在想"。
-- 联网的时候服务器自己按这个节拍一步步推局面，网页不用管。
+- 每次只走一个机器人，走完停一下（叫分停 0.7 秒，出牌停 1.1 秒），牌桌上能看到它"正在想"。
+- 联网的时候服务器自己按这个节拍一步步推局面，客户端不用管。
 - 机器人每动一步，服务器都会把最新局面推给所有玩家。
 
 第一次跑觉得太慢或太快，可以调：
 
 ```bash
-POKERHUB_BOT_SPEED=0.3 python backend/start.py   # 0.3 倍速；2 就是慢一倍
+POKERHUB_BOT_SPEED=0.3 python backend/start.py   # 0.3 倍速；2 就是慢一倍（桌面版和 --web 都适用）
 ```
 
 自检里会把它调到 0.05，不然跑一局要等半分钟。
@@ -156,7 +182,7 @@ POKERHUB_BOT_SPEED=0.3 python backend/start.py   # 0.3 倍速；2 就是慢一�
 - 桌面中间显示当前要压的牌和它的牌型；谁不出会盖一个「不出」的印，不会继续挂着他之前出过的牌。
 - 炸弹、王炸出手时牌桌会闪光并提示倍数翻倍；结算卡会拆开写明底分、倍数、单份分值和你的得分。
 - 你的回合可以用快捷键：`Enter` 出牌、`H` 提示（连按换一种打法）、`P` 不出、`Esc` 清空选牌。
-- 手机上的手牌会按屏幕宽度自动收紧，17 张和地主 20 张都尽量排在一行里看得全。
+- 桌面版的手牌会按窗口宽度自动收紧，17 张和地主 20 张都尽量排在一行里看得全；`--web` 版也会按屏幕宽度做同样的排布。
 
 ### 记牌器
 
@@ -164,10 +190,10 @@ POKERHUB_BOT_SPEED=0.3 python backend/start.py   # 0.3 倍速；2 就是慢一�
 
 ### 打完再来一局
 
-一局结束之后，结算横幅下面有「再来一局」：
+一局结束之后，结算区右侧有「再来一局」：
 
 - 人机局自己说了算，点了立刻开新的一局。
-- 房间匹配要大家都点头。第一个点的人会看到「有人想再来一局（1/3）」，其他人也点了才开新局。
+- 房间匹配要大家都点头。第一个点的人会看到等待提示，尚未点头的玩家仍可点「再来一局」；等所有人都点头才开新局。
 
 ### 规则
 
@@ -186,7 +212,7 @@ POKERHUB_BOT_SPEED=0.3 python backend/start.py   # 0.3 倍速；2 就是慢一�
 
 ## 调研与下一步建议
 
-这一轮参考了这些公开资料：
+最初的浏览器版参考了这些公开资料；桌面版沿用同一套原创音频设计，并用 Qt Multimedia（`QMediaPlayer` + `QSoundEffect`）在本机播放：
 
 - [Chrome 的自动播放策略](https://developer.chrome.com/blog/autoplay/)：带声音的自动播放需要用户先和页面互动；要检查 `play()` 返回的 Promise，被浏览器拒绝时保留可手动开启的入口。
 - [MDN 自动播放指南](https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Autoplay) 和 [Web Audio API 用法](https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API/Using_Web_Audio_API)：用户互动后再播放，给用户清晰的控制；整段音乐适合用 `<audio>`，短促音效适合用 Web Audio API。
@@ -206,14 +232,19 @@ POKERHUB_BOT_SPEED=0.3 python backend/start.py   # 0.3 倍速；2 就是慢一�
 
 | 内容 | 文件 |
 | --- | --- |
-| 一键启动（后端 + 前端静态文件 + 自动开浏览器） | `backend/start.py` |
+| 一键启动（默认桌面窗口；`--web` 为浏览器版） | `backend/start.py`、`gui/app.py` |
+| 桌面窗口、顶部导航、提示条与弹层调度 | `gui/window.py` |
+| 原生页面：登录、大厅、玩法页、等待页、历史、个人中心 | `gui/pages.py` |
+| 原生牌桌：抽牌比点、斗地主、手牌与出牌操作 | `gui/game_pages.py`、`gui/widgets.py` |
+| 客户端状态、HTTP/WebSocket 收发与游戏协议适配 | `gui/session.py`、`gui/client.py` |
+| 弹窗：规则、好友房、快捷互动、声音设置 | `gui/dialogs.py`、`gui/audio.py`、`gui/theme.py` |
+| GUI 全流程自检 | `backend/gui_smoke.py` |
 | 比点：发牌、抓牌、合法性、胜负 | `backend/engine.py` |
 | 斗地主：牌型、压制、叫分、记牌器、机器人怎么选牌 | `backend/doudizhu.py` |
 | 登录、登录守卫、匹配、好友房、快捷互动、历史、机器人节拍、再来一局 | `backend/main.py` |
 | 好友房和快捷互动的协议自检 | `backend/rooms_smoke.py` |
-| 登录/注册页与前端登录守卫 | `frontend/index.html`、`frontend/app.js`、`frontend/style.css` |
-| 背景音乐、牌桌音效与自动播放处理 | `frontend/audio.js`、`frontend/app.js` |
+| 可选的 `--web` 浏览器前端（Vue 单页） | `frontend/index.html`、`frontend/app.js`、`frontend/style.css`、`frontend/audio.js` |
 | 原创音频素材与生成脚本 | `frontend/audio/`、`scripts/generate_audio.py` |
 
-规则只有一份：网页、WebSocket、自检都调用同一个引擎文件，所以改规则只用改一处。
+规则只有一份：桌面客户端、网页版、WebSocket、自检都调用同一个引擎文件，所以改规则只用改一处。
 「机器人该出什么牌」是规则，放在引擎里；「机器人隔多久出一次」是网络层的事，放在 `main.py` 里，两边不混。

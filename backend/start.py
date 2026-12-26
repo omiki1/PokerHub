@@ -4,8 +4,9 @@
 
     python backend/start.py
 
-这个脚本会启动 FastAPI，并让同一个服务托管前端页面；后端就绪后自动打开浏览器。
-不想自动打开浏览器时加 ``--no-browser``；需要改后端代码自动重启时加 ``--reload``。
+默认启动 PySide6 原生桌面客户端，并在后台启动同一个 FastAPI/WebSocket 后端。
+需要原来的浏览器页面时加 ``--web``；要连接已经运行的后端，可加
+``--server http://127.0.0.1:8000``。
 """
 
 from __future__ import annotations
@@ -42,27 +43,40 @@ def valid_port(value: str) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="一键启动 PokerHub 后端并托管前端页面")
+    parser = argparse.ArgumentParser(description="一键启动 PokerHub 桌面客户端")
     parser.add_argument(
         "--host",
         default=os.environ.get("POKERHUB_HOST", DEFAULT_HOST),
-        help=f"监听地址（默认 {DEFAULT_HOST}）",
+        help=f"内置后端监听地址（默认 {DEFAULT_HOST}）",
     )
     parser.add_argument(
         "--port",
         type=valid_port,
-        default=os.environ.get("POKERHUB_PORT", str(DEFAULT_PORT)),
-        help=f"监听端口（默认 {DEFAULT_PORT}）",
+        default=None,
+        help=(
+            "监听端口（桌面模式默认自动选择空闲端口；"
+            f"--web 模式默认 {DEFAULT_PORT}）"
+        ),
+    )
+    parser.add_argument(
+        "--server",
+        default="",
+        help="桌面模式连接到已运行的 PokerHub 后端，例如 http://127.0.0.1:8000",
+    )
+    parser.add_argument(
+        "--web",
+        action="store_true",
+        help="使用原来的浏览器前端，而不是桌面窗口",
     )
     parser.add_argument(
         "--reload",
         action="store_true",
-        help="开发模式：修改后端代码后自动重启",
+        help="仅 --web：修改后端代码后自动重启",
     )
     parser.add_argument(
         "--no-browser",
         action="store_true",
-        help="只启动服务，不自动打开浏览器",
+        help="仅 --web：只启动服务，不自动打开浏览器",
     )
     return parser
 
@@ -113,11 +127,26 @@ def open_browser_when_ready(url: str, stop_event: threading.Event) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    ensure_port_available(args.host, args.port)
+
+    if not args.web:
+        from gui.app import run_desktop
+
+        if args.server:
+            return run_desktop(base_url=args.server)
+        if args.port:
+            ensure_port_available(args.host, args.port)
+        try:
+            return run_desktop(host=args.host, port=args.port or 0)
+        except RuntimeError as exc:
+            raise SystemExit(f"桌面客户端启动失败：{exc}") from exc
+
+    # 旧浏览器入口保留为显式的 --web，不改变它原来的行为。
+    port = args.port or int(os.environ.get("POKERHUB_PORT", str(DEFAULT_PORT)))
+    ensure_port_available(args.host, port)
 
     import uvicorn
 
-    url = browser_url(args.host, args.port)
+    url = browser_url(args.host, port)
     stop_event = threading.Event()
     if not args.no_browser:
         threading.Thread(
@@ -127,13 +156,13 @@ def main(argv: list[str] | None = None) -> int:
             daemon=True,
         ).start()
 
-    print(f"PokerHub 正在启动：{url}")
+    print(f"PokerHub 网页版正在启动：{url}")
     print("按 Ctrl+C 可停止服务。")
     try:
         uvicorn.run(
             "backend.main:app",
             host=args.host,
-            port=args.port,
+            port=port,
             reload=args.reload,
             reload_dirs=[str(Path(__file__).resolve().parent)] if args.reload else None,
         )
